@@ -56,6 +56,7 @@ def init_db():
         back TEXT DEFAULT '',
         extra TEXT DEFAULT '',
         hook TEXT DEFAULT '',
+        prediction TEXT DEFAULT 'null',
         visual TEXT DEFAULT '{}',
         scene TEXT DEFAULT '[]',
         order_index INTEGER DEFAULT 0,
@@ -108,6 +109,7 @@ def init_db():
         back TEXT NOT NULL DEFAULT '',
         extra TEXT NOT NULL DEFAULT '',
         hook TEXT NOT NULL DEFAULT '',
+        prediction TEXT NOT NULL DEFAULT 'null',
         visual TEXT NOT NULL DEFAULT '{}',
         scene TEXT NOT NULL DEFAULT '[]',
         saved_at TEXT DEFAULT (datetime('now')),
@@ -128,8 +130,13 @@ def init_db():
         c.execute("ALTER TABLE cards ADD COLUMN scene TEXT DEFAULT '[]'")
     if "hook" not in columns:
         c.execute("ALTER TABLE cards ADD COLUMN hook TEXT DEFAULT ''")
-    if "hook" not in {row[1] for row in c.execute("PRAGMA table_info(bookmarks)")}:
+    if "prediction" not in columns:
+        c.execute("ALTER TABLE cards ADD COLUMN prediction TEXT DEFAULT 'null'")
+    bookmark_columns = {row[1] for row in c.execute("PRAGMA table_info(bookmarks)")}
+    if "hook" not in bookmark_columns:
         c.execute("ALTER TABLE bookmarks ADD COLUMN hook TEXT DEFAULT ''")
+    if "prediction" not in bookmark_columns:
+        c.execute("ALTER TABLE bookmarks ADD COLUMN prediction TEXT DEFAULT 'null'")
     # Default settings
     defaults = {
         "model": "gemini-2.5-flash",

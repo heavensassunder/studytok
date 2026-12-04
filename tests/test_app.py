@@ -61,7 +61,9 @@ def test_feed_generation(client, monkeypatch):
     uid = make_unit(client)
     monkeypatch.setattr(main.ai, 'generate_feed_cards', lambda text: [
         {'type': 'flashcard', 'front': 'What is mitosis?', 'back': 'Creates two daughter cells', 'extra': '',
-         'hook': '', 'visual': {'kind': 'cell_division', 'labels': ['Parent cell', 'Daughter cells'], 'caption': 'Concept sketch', 'icon': 'cell'},
+         'hook': '', 'prediction': {'question':'What happens to the parent cell?',
+             'options':['It splits into two','It becomes a larger cell'], 'correct_index':0},
+         'visual': {'kind': 'cell_division', 'labels': ['Parent cell', 'Daughter cells'], 'caption': 'Concept sketch', 'icon': 'cell'},
          'scene': [{'action': a, 'text': t} for a,t in zip(
              ('enter','draw','point','caption'),
              ('Mitosis','Parent cell','Two daughter cells','Mitosis creates two identical daughter cells'))]}
@@ -71,6 +73,7 @@ def test_feed_generation(client, monkeypatch):
     assert card['front'] == 'What is mitosis?'
     assert card['visual'] == {'kind': 'cell_division', 'labels': ['Parent cell', 'Daughter cells'], 'caption': 'Concept sketch', 'icon': 'cell'}
     assert [beat['action'] for beat in card['scene']] == ['enter','draw','point','caption']
+    assert card['prediction']['correct_index'] == 0
     saved = client.put(f'/api/cards/{card["id"]}/bookmark', json={'saved': True})
     assert saved.status_code == 200
     assert saved.json()['saved'] is True
@@ -81,6 +84,7 @@ def test_feed_generation(client, monkeypatch):
     assert client.get(f'/api/units/{uid}/feed').json() == []
     assert client.get('/api/bookmarks').json()[0]['front'] == card['front']
     assert client.get('/api/bookmarks').json()[0]['scene'] == card['scene']
+    assert client.get('/api/bookmarks').json()[0]['prediction'] == card['prediction']
     assert client.delete(f'/api/bookmarks/{saved.json()["bookmark_id"]}').status_code == 200
     assert client.get('/api/bookmarks').json() == []
 

@@ -7,6 +7,7 @@
 <title>StudyTok — TikTok for Studying</title>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/visuals.css">
+<link rel="stylesheet" href="/static/show.css">
 </head>
 <body>
 <header class="topbar">
@@ -21,6 +22,7 @@
     <div class="hero">
       <h1>Study like TikTok.<br><span>Learn like a pro.</span></h1>
       <p>Upload PDFs → AI turns them into swipeable study cards &amp; quizzes.</p>
+      <button class="btn hero-demo" type="button" onclick="openDemo()">▶ Try Professor Stick (sample)</button>
     </div>
 
     <div class="card">
@@ -164,7 +166,7 @@
 <div id="askOverlay" class="ask-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="askTitle">
   <div class="ask-panel">
     <button id="askClose" type="button" class="ask-close" onclick="closeAsk()" aria-label="Close follow-up">✕</button>
-    <div class="ask-kicker">✦ PROF. PIP · YOUR PDF TUTOR</div>
+    <div class="ask-kicker">✦ PROFESSOR STICK · YOUR PDF TUTOR</div>
     <h2 id="askTitle">Ask about this concept</h2>
     <p id="askConcept" class="muted small"></p>
     <div class="difficulty-dial" role="group" aria-label="Explanation difficulty">

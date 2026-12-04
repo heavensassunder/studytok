@@ -42,6 +42,26 @@ def normalize_visual(value) -> dict:
 SCENE_ACTIONS = ("enter", "draw", "point", "caption")
 
 
+def normalize_prediction(value) -> dict | None:
+    """A safe two-choice pre-reveal question, or no prediction at all."""
+    if not isinstance(value, dict):
+        return None
+    question = value.get("question")
+    options = value.get("options")
+    correct = value.get("correct_index")
+    if (not isinstance(question, str) or not question.strip() or
+        not isinstance(options, list) or len(options) != 2 or
+        not all(isinstance(option, str) and option.strip() for option in options) or
+        options[0].strip().casefold() == options[1].strip().casefold() or
+        type(correct) is not int or correct not in (0, 1)):
+        return None
+    short_options = [option.strip()[:70] for option in options]
+    if short_options[0].casefold() == short_options[1].casefold():
+        return None
+    return {"question": question.strip()[:120],
+            "options": short_options, "correct_index": correct}
+
+
 def normalize_scene(value, visual=None) -> list[dict]:
     """Only a fixed four-beat, eight-second scene; never execute model output."""
     if not isinstance(value, list) or len(value) != 4:
@@ -158,9 +178,10 @@ Mix these types:
 Rules:
 - Each card must be SHORT (max ~40 words per side). TikTok-style, not an essay.
 - Only use facts from the text. Do not invent.
-- Return ONLY a JSON array, no other text. Each item: {{"type": "...", "front": "...", "back": "...", "extra": "", "visual": {{"kind": "flow", "labels": ["step 1", "step 2"], "caption": "", "icon": "bolt"}}, "hook": "Why does this happen?", "scene": [{{"action": "enter", "text": "Topic"}}, {{"action": "draw", "text": "What the diagram shows"}}, {{"action": "point", "text": "A key fact or formula"}}, {{"action": "caption", "text": "A short explanation"}}]}}
+- Return ONLY a JSON array, no other text. Each item: {{"type": "...", "front": "...", "back": "...", "extra": "", "visual": {{"kind": "flow", "labels": ["step 1", "step 2"], "caption": "", "icon": "bolt"}}, "hook": "Why does this happen?", "prediction": {{"question": "What happens next?", "options": ["Option A", "Option B"], "correct_index": 0}}, "scene": [{{"action": "enter", "text": "Topic"}}, {{"action": "draw", "text": "What the diagram shows"}}, {{"action": "point", "text": "A key fact or formula"}}, {{"action": "caption", "text": "A short explanation"}}]}}
 - "extra" can be a short hint or empty string. For some cards, "hook" is a short, truthful, curiosity-raising question from the text (max 100 characters); its answer must appear in the card/scene. Avoid clickbait. For flashcards the front is already the hook, so use an empty hook.
 - "icon" is optional and must be one of atom, flask, cell, bolt, book, planet, spark. Use only if appropriate to the study topic. These are built-in local stickers, not generated images.
+- For cards with a non-abstract visual, add an optional "prediction" that students answer BEFORE the scene reveals the key fact: one short question, exactly two distinct plausible options, and correct_index 0 or 1. Only include if the answer is unambiguous in the study text. Don't repeat the answer in the hook. An incorrect guess should be a useful misconception, not nonsense. Omit prediction if uncertain. Only facts from the PDF.
 - Add a simple educational visual when useful, using one of these kinds: "flow" (2-4 ordered steps), "cycle" (2-4 repeating stages), "compare" (2 things contrasted), "orbit" (a central concept plus 1-3 related parts), "cell_division" (a cell splitting into two, only for that subject), "character" (a person demonstrating an action), "graph" (a trend with 2 labeled endpoints). Use "abstract" for anything that does not fit. Labels must be SHORT, taken from the source text, and in order. For character, label the action; for graph, only depict a rising trend if the text actually describes one; otherwise use abstract. No invented values or scientific claims. Caption is optional, max 10 words. The visuals are simplified concept sketches, not factual diagrams. Do not return HTML, SVG or JavaScript.
 - If visual is not abstract, include a four-beat scene in exactly this order: enter (stick figure appears and introduces topic), draw (diagram appears), point (figure points to diagram, label or actual formula from text appears), caption (one-sentence takeaway). Each text max 12 words. Never invent a formula or claim. Each beat plays for 2 seconds on-device. For abstract visuals, omit scene or use []. Do not write timing, coordinates, code, audio or narration.
 
@@ -188,7 +209,8 @@ Study text:
                       "extra": str(item.get("extra", "")).strip(),
                       "hook": str(item.get("hook", "")).strip()[:100] if t != "flashcard" else "",
                       "visual": visual,
-                      "scene": normalize_scene(item.get("scene"), visual)})
+                      "scene": normalize_scene(item.get("scene"), visual),
+                      "prediction": normalize_prediction(item.get("prediction"))})
     if not cards:
         raise ValueError("AI returned no usable cards. Try again.")
     return cards

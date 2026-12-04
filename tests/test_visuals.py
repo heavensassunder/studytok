@@ -9,6 +9,7 @@ def test_visual_schema_and_generation(monkeypatch):
     raw = json.dumps([{
         "type": "definition", "front": "Mitosis", "back": "Produces two daughter cells", "extra": "",
         "visual": {"kind": "cell_division", "labels": ["Original", "Two cells"], "caption": "Simplified concept sketch"},
+        "prediction": {"question": "What happens next?", "options": ["Two cells", "One larger cell"], "correct_index": 0},
         "scene": [{"action": action, "text": label} for action,label in zip(
             ("enter", "draw", "point", "caption"),
             ("Mitosis", "One cell", "Two daughter cells", "Mitosis produces two daughter cells"))],
@@ -21,6 +22,7 @@ def test_visual_schema_and_generation(monkeypatch):
     cards = ai.generate_feed_cards("Mitosis produces two daughter cells")
     assert cards[0]["visual"]["kind"] == "cell_division"
     assert [beat['action'] for beat in cards[0]['scene']] == ['enter','draw','point','caption']
+    assert cards[0]['prediction']['correct_index'] == 0
     assert 'Do not return HTML' in prompts[0]
 
 
@@ -36,6 +38,16 @@ def test_bad_visual_metadata_is_downgraded():
     assert len(art["caption"]) == 90
     assert ai.normalize_visual({'kind':'flow','labels':['a','b'],'icon':'atom'})['icon'] == 'atom'
     assert 'icon' not in ai.normalize_visual({'kind':'flow','labels':['a','b'],'icon':'<script>'})
+
+
+def test_predictions_are_strictly_validated():
+    good = {'question':'What happens?', 'options':['Two cells','One cell'], 'correct_index':0}
+    assert ai.normalize_prediction(good) == good
+    assert ai.normalize_prediction({'question':'q', 'options':['a', 'b'], 'correct_index':True}) is None
+    assert ai.normalize_prediction({'question':'q', 'options':['same','same'], 'correct_index':1}) is None
+    assert ai.normalize_prediction({'question':'q', 'options':['a'], 'correct_index':0}) is None
+    assert ai.normalize_prediction({'question':'q', 'options':['A'*71+'X','A'*71+'Y'], 'correct_index':0}) is None
+    assert ai.normalize_prediction({'question':'<script>', 'options':['safe','unsafe'], 'correct_index':2}) is None
 
 
 def test_bad_scene_is_rejected():
@@ -60,3 +72,4 @@ def test_upgrade_preserves_old_cards(tmp_path, monkeypatch):
         assert card["front"] == "Keep me"
         assert card["visual"] == "{}"
         assert card["scene"] == "[]"
+        assert card["prediction"] == "null"
