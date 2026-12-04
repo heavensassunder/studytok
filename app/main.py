@@ -180,7 +180,15 @@ def get_feed(unit_id: int):
     conn = get_conn()
     rows = conn.execute("SELECT * FROM cards WHERE unit_id=? ORDER BY order_index, id", (unit_id,)).fetchall()
     conn.close()
-    return [dict(r) for r in rows]
+    cards = []
+    for row in rows:
+        card = dict(row)
+        try:
+            card["visual"] = ai.normalize_visual(json.loads(card["visual"] or "{}"))
+        except (ValueError, TypeError):
+            card["visual"] = ai.normalize_visual(None)
+        cards.append(card)
+    return cards
 
 
 @app.post("/api/units/{unit_id}/generate-feed")
@@ -196,8 +204,9 @@ def generate_feed(unit_id: int):
     conn.execute("DELETE FROM cards WHERE unit_id=?", (unit_id,))
     for i, c in enumerate(cards):
         conn.execute(
-            "INSERT INTO cards(unit_id, type, front, back, extra, order_index) VALUES(?,?,?,?,?,?)",
-            (unit_id, c["type"], c["front"], c["back"], c["extra"], i),
+            "INSERT INTO cards(unit_id, type, front, back, extra, visual, order_index) VALUES(?,?,?,?,?,?,?)",
+            (unit_id, c["type"], c["front"], c["back"], c["extra"],
+             json.dumps(ai.normalize_visual(c.get("visual"))), i),
         )
     conn.commit()
     conn.close()

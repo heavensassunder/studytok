@@ -60,10 +60,13 @@ def test_unit_upload_and_no_false_demo(client):
 def test_feed_generation(client, monkeypatch):
     uid = make_unit(client)
     monkeypatch.setattr(main.ai, 'generate_feed_cards', lambda text: [
-        {'type': 'flashcard', 'front': 'What is mitosis?', 'back': 'Creates two daughter cells', 'extra': ''}
+        {'type': 'flashcard', 'front': 'What is mitosis?', 'back': 'Creates two daughter cells', 'extra': '',
+         'visual': {'kind': 'cell_division', 'labels': ['Parent cell', 'Daughter cells'], 'caption': 'Concept sketch'}}
     ])
     assert client.post(f'/api/units/{uid}/generate-feed').json()['count'] == 1
-    assert client.get(f'/api/units/{uid}/feed').json()[0]['front'] == 'What is mitosis?'
+    card = client.get(f'/api/units/{uid}/feed').json()[0]
+    assert card['front'] == 'What is mitosis?'
+    assert card['visual'] == {'kind': 'cell_division', 'labels': ['Parent cell', 'Daughter cells'], 'caption': 'Concept sketch'}
     assert client.delete(f'/api/units/{uid}/feed').status_code == 200
     assert client.get(f'/api/units/{uid}/feed').json() == []
 

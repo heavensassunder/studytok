@@ -48,6 +48,7 @@ def init_db():
         front TEXT NOT NULL,
         back TEXT DEFAULT '',
         extra TEXT DEFAULT '',
+        visual TEXT DEFAULT '{}',
         order_index INTEGER DEFAULT 0,
         created_at TEXT DEFAULT (datetime('now'))
     );
@@ -95,6 +96,9 @@ def init_db():
         value TEXT NOT NULL
     );
     """)
+    # Upgrade installations created before animated cards, preserving saved cards.
+    if "visual" not in {row[1] for row in c.execute("PRAGMA table_info(cards)")}:
+        c.execute("ALTER TABLE cards ADD COLUMN visual TEXT DEFAULT '{}'")
     # Default settings
     defaults = {
         "model": "gemini-2.5-flash",
