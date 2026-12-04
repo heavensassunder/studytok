@@ -66,20 +66,24 @@ function renderScene(card) {
   const diagram = card.visual.kind === 'character'
     ? `<div class="script-board">${visualLabel(card.visual.labels?.[0])}</div>`
     : renderVisual(card);
-  return `<div class="script-stage" data-beat="-1" data-scene="true" aria-label="Animated concept scene">
-    <div class="script-header"><span>✦ PROF. PIP · CONCEPT IN MOTION</span><span>8 SEC</span></div>
+  const question = card.hook || card.prediction?.question || card.front;
+  return `<div class="script-stage show-stage" data-beat="-1" data-phase="hook" data-scene="true" role="group" aria-label="Professor Stick chalkboard scene">
+    <div class="script-header"><span>✎ PROFESSOR STICK</span><span>THE CHALKBOARD</span></div>
     <div class="script-actor" aria-hidden="true"><svg viewBox="0 0 90 140" focusable="false">
-      <circle cx="42" cy="23" r="14"/><path d="M42 38 V87 M42 87 L17 125 M42 87 L69 125 M42 55 L19 75"/>
-      <path class="script-arm" d="M42 56 L61 70 L79 56"/>
-      <path class="prof-glasses" d="M31 20h9m4 0h9M40 20h4M32 21v3q2 4 7 0v-3m7 0v3q2 4 7 0v-3"/>
-      <path class="prof-bow" d="M38 44l4 3 4-3v9l-4-3-4 3z"/></svg></div>
+      <circle cx="42" cy="26" r="18"/><path d="M42 44 V98 M42 98 L17 133 M42 98 L69 133 M42 59 L19 81"/>
+      <path class="script-arm" d="M42 62 L63 75 L83 50"/>
+      <path class="prof-glasses" d="M28 23h11m5 0h11M39 23h5M29 24v4q3 4 8 0v-4m9 0v4q3 4 8 0v-4"/>
+      <path class="prof-bow" d="M37 48l5 3 5-3v9l-5-3-5 3z"/>
+      <path class="prof-mouth" d="M37 35q5 5 10 0"/>
+      <path class="prof-cap" d="M12 15 L42 3 L72 15 L42 27Z M22 21v9q20 12 40 0v-9 M72 15v22"/>
+    </svg></div>
     <div class="script-diagram">${diagram}</div>
     ${renderSticker(card.visual.icon)}
-    ${card.hook ? `<div class="script-hook">${visualEsc(String(card.hook).slice(0,100))}</div>` : ''}
+    <div class="script-hook">${visualEsc(String(question).slice(0,115))}</div>
     <div class="script-cue" aria-hidden="true">${text(0)}</div>
     <div class="script-label">${text(2)}</div>
     <div class="script-caption">${text(3)}</div>
     <div class="script-steps" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-    <button type="button" class="script-replay" aria-label="Replay eight-second concept animation" title="Replay scene">↻</button>
+    <button type="button" class="script-replay" aria-label="Replay concept explanation" title="Replay scene">↻</button>
   </div>`;
 }

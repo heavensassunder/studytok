@@ -43,6 +43,15 @@ test('hook and sticker are escaped and drawn from a fixed palette', () => {
   const evil = vm.runInNewContext(source+'\nrenderSticker("<script>")');
   assert.equal(evil, '');
 });
+test('Professor Stick chalkboard can use a prediction as its hook safely', () => {
+  const card={visual:{kind:'flow',labels:['input','output']},prediction:{question:'What <h1>next?</h1>'},
+    scene:['enter','draw','point','caption'].map(action=>({action,text:'Beat'}))};
+  const html=vm.runInNewContext(source+'\nrenderScene('+JSON.stringify(card)+')');
+  assert.match(html,/show-stage/);
+  assert.match(html,/PROFESSOR STICK/);
+  assert.match(html,/&lt;h1&gt;next\?/);
+  assert.doesNotMatch(html,/<h1>/);
+});
 test('invalid scenes fall back to the original visual', () => {
   const html = vm.runInNewContext(source + '\nrenderScene({visual:{kind:"abstract"},scene:[{action:"eval",text:"x"}]})');
   assert.match(html, /visual-abstract/);

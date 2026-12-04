@@ -38,7 +38,7 @@ body.reduce-motion .script-stage .script-actor,body.reduce-motion .script-stage 
 .bookmark-toggle[aria-pressed="true"]{color:var(--lime);border-color:var(--lime)}
 .bottom-nav button{width:min(20%,112px)}.saved-tile{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:17px;margin:12px 0}.saved-tile h3{margin:9px 0}.saved-tile p{color:var(--muted);margin:5px 0 12px}.saved-tile .row{align-items:center}.saved-unit{font-size:12px;color:var(--purple);font-weight:800}
 @media(max-height:680px){.script-stage{height:135px;margin:2px 0 9px}.script-actor{height:63%}.script-diagram{top:22px}.script-cue{bottom:20px}.script-caption{bottom:19px}.script-steps{bottom:5px}.script-replay{bottom:0}}
-/* Hand-drawn local sticker set and Prof. Pip's distinctive glasses/bow tie. */
+/* Hand-drawn local sticker set and Professor Stick's distinctive glasses/bow tie. */
 .scene-sticker{position:absolute;right:8px;top:8px;z-index:4;width:33px;height:33px;display:grid;place-items:center;background:#292238;border:1px solid #b393ff9a;border-radius:11px;box-shadow:0 4px 14px #0007;transform:rotate(8deg)}
 .scene-sticker svg{width:24px;height:24px;fill:none;stroke:var(--lime);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 .script-stage>.scene-sticker{top:25px;right:8px}.script-diagram .scene-sticker{display:none}

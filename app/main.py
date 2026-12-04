@@ -212,6 +212,10 @@ def _card_payload(row):
         card["scene"] = ai.normalize_scene(json.loads(card["scene"] or "[]"), card["visual"])
     except (ValueError, TypeError):
         card["scene"] = []
+    try:
+        card["prediction"] = ai.normalize_prediction(json.loads(card["prediction"] or "null")) if card["scene"] else None
+    except (ValueError, TypeError):
+        card["prediction"] = None
     return card
 
 
@@ -242,9 +246,10 @@ def set_bookmark(card_id: int, body: BookmarkIn):
         conn.close()
         raise HTTPException(404, "Concept not found")
     if body.saved:
-        conn.execute("""INSERT OR IGNORE INTO bookmarks(unit_id,type,front,back,extra,hook,visual,scene)
-            VALUES(?,?,?,?,?,?,?,?)""", (card["unit_id"], card["type"], card["front"],
-                               card["back"], card["extra"], card["hook"], card["visual"], card["scene"]))
+        conn.execute("""INSERT OR IGNORE INTO bookmarks(unit_id,type,front,back,extra,hook,prediction,visual,scene)
+            VALUES(?,?,?,?,?,?,?,?,?)""", (card["unit_id"], card["type"], card["front"],
+                               card["back"], card["extra"], card["hook"], card["prediction"],
+                               card["visual"], card["scene"]))
     else:
         conn.execute("DELETE FROM bookmarks WHERE unit_id=? AND front=? AND back=?",
                      (card["unit_id"], card["front"], card["back"]))
@@ -297,8 +302,9 @@ def generate_feed(unit_id: int):
     conn.execute("DELETE FROM cards WHERE unit_id=?", (unit_id,))
     for i, c in enumerate(cards):
         conn.execute(
-            "INSERT INTO cards(unit_id, type, front, back, extra, hook, visual, scene, order_index) VALUES(?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO cards(unit_id, type, front, back, extra, hook, prediction, visual, scene, order_index) VALUES(?,?,?,?,?,?,?,?,?,?)",
             (unit_id, c["type"], c["front"], c["back"], c["extra"], c.get("hook", ""),
+             json.dumps(ai.normalize_prediction(c.get("prediction")) if c.get("scene") else None),
              json.dumps(ai.normalize_visual(c.get("visual"))),
              json.dumps(ai.normalize_scene(c.get("scene"), c.get("visual"))), i),
         )

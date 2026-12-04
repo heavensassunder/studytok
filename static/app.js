@@ -1,7 +1,7 @@
 /* StudyTok — dependency-free mobile UI */
 'use strict';
 const $ = id => document.getElementById(id);
-const state = {unit: null, quiz: null, busy: false, savedMode: false, askCard: null, askToken: 0};
+const state = {unit: null, quiz: null, busy: false, savedMode: false, demoMode: false, askCard: null, askToken: 0};
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Per-browser preferences: silent by default; respect system reduced-motion by default.
 const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -107,95 +107,220 @@ let feedIndex = -1;
 let feedFrame = 0;
 let feedCards = [];
 let sceneTimer = null;
-function stopScene(){
-  clearTimeout(sceneTimer); sceneTimer=null;
+let showState = null;
+let showXP = Number(pref('studytok-show-xp')) || 0;
+let showStreak = Number(pref('studytok-show-streak')) || 0;
+let demoXP=0, demoStreak=0, demoRewards=new Set();
+let showRewards = {};
+try {showRewards=JSON.parse(pref('studytok-show-rewards')||'{}')||{};}catch{showRewards={};}
+function stopScene(){clearTimeout(sceneTimer);sceneTimer=null;}
+function reward(card,kind,points){
+  if(state.demoMode){if(demoRewards.has(kind))return false;demoRewards.add(kind);demoXP+=points;return true;}
+  const key=`${card.unit_id}:${card.front.slice(0,100)}:${card.back.slice(0,100)}:${kind}`;
+  if(showRewards[key])return false;
+  showRewards[key]=true;
+  // Limit localStorage use; rewards are light motivation, not a high-stakes record.
+  const keys=Object.keys(showRewards);
+  if(keys.length>500)delete showRewards[keys[0]];
+  savePref('studytok-show-rewards',JSON.stringify(showRewards));
+  showXP+=points;savePref('studytok-show-xp',String(showXP));
+  return true;
+}
+function updateShowHud(){
+  document.querySelectorAll('.show-xp').forEach(el=>el.textContent=`⚡ ${state.demoMode?demoXP:showXP}`);
+  document.querySelectorAll('.show-streak').forEach(el=>el.textContent=`🔥 ${state.demoMode?demoStreak:showStreak}`);
+}
+function isCurrent(session){return showState===session && session.slide.isConnected && session.slide.classList.contains('is-active') && !document.hidden && document.body.classList.contains('in-feed') && $('askOverlay').classList.contains('hidden');}
+function showCaption(session,text){session.slide.querySelector('.show-caption').textContent=text;}
+function beginExplanation(session){
+  if(!isCurrent(session))return;
+  stopScene();session.phase='play';
+  const stage=session.slide.querySelector('.show-stage');
+  stage.dataset.phase='play';
+  session.slide.querySelector('.show-predict').classList.add('hidden');
+  session.slide.querySelector('.show-end').classList.add('hidden');
+  const beats=session.card.scene;
+  function beat(i){
+    if(!isCurrent(session))return;
+    stage.dataset.beat=String(i);
+    stage.querySelector('.script-cue').textContent=beats[i].text;
+    stage.querySelectorAll('.script-steps i').forEach((bar,j)=>bar.classList.toggle('done',j<=i));
+    showCaption(session,beats[i].text);
+    if(i===1)playSound('pop');
+    if(i===2)playSound('reveal');
+    if(!motionOn()){if(i===0)beat(3);else finishExplanation(session);return;}
+    sceneTimer=setTimeout(()=>i===3?finishExplanation(session):beat(i+1),1800);
+  }
+  beat(0);
+}
+function finishExplanation(session){
+  if(!isCurrent(session))return;
+  stopScene();session.phase='done';
+  session.slide.querySelector('.show-stage').dataset.phase='done';
+  showCaption(session,session.card.front);
+  session.slide.querySelector('.show-end').classList.remove('hidden');
+}
+function enterPrediction(session){
+  if(!isCurrent(session))return;
+  const prediction=session.card.prediction;
+  if(!prediction){beginExplanation(session);return;}
+  session.phase='predict';
+  session.slide.querySelector('.show-stage').dataset.phase='predict';
+  session.slide.querySelector('.show-predict').classList.remove('hidden');
+  showCaption(session,prediction.question);
 }
 function playScene(slide){
   stopScene();
-  if (!slide || document.hidden || !document.body.classList.contains('in-feed')) return;
-  const stage=slide.querySelector('.script-stage');
-  const beats=feedCards[feedIndex]?.scene;
-  if (!stage || !Array.isArray(beats) || beats.length!==4 ||
-      (slide.querySelector('.flippable') && !slide.querySelector('.flippable').classList.contains('flipped'))) return;
-  const showBeat=i=>{
-    stage.dataset.beat=String(i);
-    slide.querySelector('.study-card').dataset.sceneBeat=String(i);
-    if (i===1) playSound('pop');
-    if (i===2) playSound('reveal');
-    stage.querySelector('.script-cue').textContent=beats[i].text;
-    stage.querySelectorAll('.script-steps i').forEach((bar,j)=>bar.classList.toggle('done',j<=i));
-  };
-  if (!motionOn()) {showBeat(3);return;}
-  stage.dataset.beat='-1';
-  showBeat(0);
-  let beat=0;
-  const next=()=>{
-    if (!slide.isConnected || document.hidden || !document.body.classList.contains('in-feed')) return;
-    beat++;
-    if (beat<4){showBeat(beat);sceneTimer=setTimeout(next,2000);}
-    else sceneTimer=null;
-  };
-  sceneTimer=setTimeout(next,2000);
+  if(!slide || document.hidden || !document.body.classList.contains('in-feed') || !$('askOverlay').classList.contains('hidden'))return;
+  if(!slide.classList.contains('show-slide'))return;
+  if(showState?.slide===slide){
+    if(showState.phase==='done'||showState.phase==='predict')return;
+    if(showState.phase==='play'){beginExplanation(showState);return;}
+  }
+  const card=feedCards[feedIndex];
+  if(!card)return;
+  const session={slide,card,phase:'hook'};
+  showState=session;
+  const stage=slide.querySelector('.show-stage');
+  stage.dataset.phase='hook';stage.dataset.beat='-1';
+  stage.querySelectorAll('.script-steps i').forEach(bar=>bar.classList.remove('done'));
+  slide.querySelector('.show-end').classList.add('hidden');
+  slide.querySelector('.show-predict').classList.add('hidden');
+  slide.querySelectorAll('.show-choice').forEach(button=>{button.disabled=false;button.classList.remove('correct','wrong');});
+  showCaption(session,card.hook||card.prediction?.question||'Take a guess, then watch Professor Stick explain.');
+  updateShowHud();
+  sceneTimer=setTimeout(()=>enterPrediction(session),motionOn()?1300:0);
 }
 function refreshScenePlayback(){
   stopScene();
-  if (document.body.classList.contains('in-feed') && !document.hidden)
+  if(document.body.classList.contains('in-feed')&&!document.hidden&&$('askOverlay').classList.contains('hidden'))
     playScene($('feedContainer').querySelector('.feed-slide.is-active'));
+}
+function selectPrediction(button){
+  const session=showState, slide=button.closest('.feed-slide');
+  if(!session||session.slide!==slide||!isCurrent(session)||session.phase!=='predict')return;
+  const correct=session.card.prediction.correct_index;
+  const chosen=Number(button.dataset.choice);
+  slide.querySelectorAll('.show-choice').forEach((btn,i)=>{btn.disabled=true;if(i===correct)btn.classList.add('correct');else if(i===chosen)btn.classList.add('wrong');});
+  session.phase='feedback';
+  if(chosen===correct){
+    if(reward(session.card,'guess',5)){
+      if(state.demoMode)demoStreak++;
+      else{showStreak++;savePref('studytok-show-streak',String(showStreak));}
+    }
+    playSound('correct');showCaption(session,'Exactly! Watch why.');
+  }else{
+    if(state.demoMode)demoStreak=0;
+    else{showStreak=0;savePref('studytok-show-streak','0');}
+    playSound('wrong');showCaption(session,'Not quite. Let’s draw the answer.');
+  }
+  updateShowHud();
+  sceneTimer=setTimeout(()=>beginExplanation(session),motionOn()?750:0);
+}
+function replayShow(button){
+  const session=showState;
+  if(session?.slide!==button.closest('.feed-slide')||!isCurrent(session)||session.phase!=='done')return;
+  beginExplanation(session); // No repeat XP, no extra Gemini call.
+}
+function gotIt(button){
+  const session=showState;
+  if(session?.slide!==button.closest('.feed-slide')||!isCurrent(session)||session.phase!=='done')return;
+  if(reward(session.card,'learned',10)){playSound('correct');updateShowHud();}
+  nextShowCard();
+}
+function nextShowCard(){
+  stopScene();
+  const feed=$('feedContainer');
+  if(feedIndex>=feedCards.length-1){
+    if(showState?.phase!=='done' && showState?.slide?.classList.contains('show-slide')){
+      const stage=showState.slide.querySelector('.show-stage');
+      stage.dataset.beat='3';
+      stage.querySelectorAll('.script-steps i').forEach(bar=>bar.classList.add('done'));
+      showState.slide.querySelector('.show-predict').classList.add('hidden');
+      finishExplanation(showState);
+    }
+    toast(`Class dismissed! ⚡ ${state.demoMode?demoXP:showXP} XP · 🔥 ${state.demoMode?demoStreak:showStreak} streak`);return;
+  }
+  showState=null;
+  feed.scrollTo({top:(feedIndex+1)*feed.clientHeight,behavior:motionOn()?'smooth':'instant'});
 }
 function updateFeedPosition(){
   feedFrame=0;
   const feed=$('feedContainer');
   const slides=feed.querySelectorAll('.feed-slide');
-  if (!slides.length || !feed.clientHeight) return;
+  if(!slides.length||!feed.clientHeight)return;
   const next=Math.min(slides.length-1,Math.max(0,Math.round(feed.scrollTop/feed.clientHeight)));
-  if (next===feedIndex) return;
+  if(next===feedIndex)return;
   slides.forEach((slide,i)=>slide.classList.toggle('is-active',i===next));
   $('feedProgressFill').style.width=`${((next+1)/slides.length)*100}%`;
   document.querySelector('.feed-progress').setAttribute('aria-valuenow',String(Math.round(((next+1)/slides.length)*100)));
-  if (feedIndex>=0 && document.body.classList.contains('in-feed')) playSound('swipe');
-  feedIndex=next;
-  playScene(slides[next]);
+  if(feedIndex>=0&&document.body.classList.contains('in-feed'))playSound('swipe');
+  feedIndex=next;showState=null;playScene(slides[next]);
 }
-$('feedContainer').addEventListener('scroll',()=>{
-  if (!feedFrame) feedFrame=requestAnimationFrame(updateFeedPosition);
-},{passive:true});
-function backFromFeed(){showView(state.savedMode?'saved':'unit');}
+$('feedContainer').addEventListener('scroll',()=>{if(!feedFrame)feedFrame=requestAnimationFrame(updateFeedPosition);},{passive:true});
+function backFromFeed(){showView(state.demoMode?'home':state.savedMode?'saved':'unit');}
+function openDemo(){
+  state.demoMode=true;state.savedMode=false;
+  demoXP=0;demoStreak=0;demoRewards=new Set();
+  showView('feed');$('feedTitle').textContent='Sample lesson';
+  $('feedRegenerate').classList.add('hidden');
+  renderFeed([{id:0,unit_id:0,type:'key_point',front:'Mitosis creates two identical daughter cells',
+    back:'A parent cell divides into two matching daughter cells.',extra:'',
+    hook:'How can one cell become two?',
+    visual:{kind:'cell_division',labels:['Parent cell','Daughter cells'],caption:'Simplified sketch',icon:'cell'},
+    scene:[{action:'enter',text:'Start with one parent cell.'},{action:'draw',text:'The cell divides.'},
+           {action:'point',text:'Two daughter cells'},{action:'caption',text:'Two matching daughter cells are formed.'}],
+    prediction:{question:'How many daughter cells form?',options:['Two','Four'],correct_index:0}}]);
+}
 async function openFeed(){
  if(!state.unit)return;
- state.savedMode=false;
+ state.savedMode=false;state.demoMode=false;
  showView('feed');$('feedTitle').textContent=state.unit.name;
  $('feedRegenerate').classList.remove('hidden');
  try{await renderFeed(await api(`/units/${state.unit.id}/feed`));}catch(e){toast(e.message);}
 }
 async function openSavedFeed(start=0){
- state.savedMode=true;
+ state.savedMode=true;state.demoMode=false;
  showView('feed');$('feedTitle').textContent='Saved concepts';
  $('feedRegenerate').classList.add('hidden');
  try{await renderFeed(await api('/bookmarks'),start);}catch(e){toast(e.message);}
 }
+function showCardMarkup(c,i,count){
+ const prediction=c.prediction;
+ const question=prediction ? `<div class="show-predict hidden"><strong>${esc(prediction.question)}</strong><div class="show-choices">${prediction.options.map((option,j)=>`<button type="button" class="show-choice" data-choice="${j}">${esc(option)}</button>`).join('')}</div><button class="show-watch" type="button" data-watch="true">Skip guess · Watch explanation →</button></div>` : '<div class="show-predict hidden"></div>';
+ const topic=state.demoMode?'Sample lesson · no PDF or AI needed':state.savedMode?c.unit_name:state.unit?.name||'Study lesson';
+ return `<div class="study-card show-card"><div class="show-head"><span class="show-topic">✦ ${esc(topic)}</span><div class="show-scores"><span class="show-xp">⚡ ${showXP}</span><span class="show-streak">🔥 ${showStreak}</span></div></div>${renderScene(c)}<p class="show-caption" aria-live="polite"></p>${question}<div class="show-end hidden"><strong>✦ The takeaway</strong><p>${esc(c.front)}${c.back?' — '+esc(c.back):''}</p><div class="row"><button class="btn" type="button" data-replay-show="true">↻ Again</button><button class="btn show-got" type="button" data-got-it="true">Got it · Next ›</button></div></div><button class="show-skip" type="button" data-next-show="true">Skip card ›</button></div>`;
+}
+function legacyCardMarkup(c){
+ const flip=c.type==='flashcard';
+ const art=flip?`<div class="visual-cover">${renderVisual({visual:{kind:'abstract'}})}</div><div class="visual-reveal">${renderVisual(c)}</div>`:renderVisual(c);
+ const tag=({flashcard:'↔ Flashcard',key_point:'✦ Key point',definition:'◈ Definition',did_you_know:'⚡ Did you know?'})[c.type]||'✦ Study note';
+ return `<div class="study-card ${flip?'flippable':''}" role="${flip?'button':'group'}" tabindex="${flip?'0':'-1'}" ${flip?'aria-label="Flashcard: tap to reveal answer" aria-expanded="false"':''}><span class="card-tag">${tag}${state.savedMode?' · '+esc(c.unit_name):''}</span>${art}<div class="card-front">${esc(c.front)}</div><div class="card-back">${esc(c.back)}</div>${c.extra?`<div class="card-extra">${esc(c.extra)}</div>`:''}${flip?'<div class="flip-hint">TAP TO REVEAL ANSWER ↗</div>':''}</div>`;
+}
 async function renderFeed(cards,start=0){
- stopScene(); feedCards=cards;
+ stopScene();showState=null;feedCards=cards;
  $('feedEmpty').classList.toggle('hidden',cards.length>0);
  $('feedEmpty').innerHTML=state.savedMode?'No saved concepts yet. Bookmark a card from a unit feed.':'No cards yet. Go back and tap <b>Generate Feed</b>.';
  document.querySelector('.feed-hint').classList.toggle('hidden',!cards.length);
+ document.querySelector('.feed-hint').textContent=cards.some(c=>Array.isArray(c.scene)&&c.scene.length===4)?'👆 Swipe • Guess first • Or tap Skip':'👆 Swipe up / down • Tap a flashcard to flip';
  $('feedContainer').innerHTML=cards.map((c,i)=>{
-   const flip=c.type==='flashcard';
-   const hooked=!flip && c.hook && Array.isArray(c.scene) && c.scene.length===4 && c.visual?.kind!=='abstract';
-   const art=flip ? `<div class="visual-cover">${renderVisual({visual:{kind:'abstract'}})}</div><div class="visual-reveal">${renderScene(c)}</div>` : renderScene(c);
-   const tag=({flashcard:'↔ Flashcard',key_point:'✦ Key point',definition:'◈ Definition',did_you_know:'⚡ Did you know?'})[c.type]||'✦ Study note';
+   const show=Array.isArray(c.scene)&&c.scene.length===4&&c.visual?.kind!=='abstract';
    const saved=state.savedMode||!!c.bookmark_id;
-   return `<div class="feed-slide"><div class="study-card ${flip?'flippable':''} ${hooked?'has-hook':''}" role="${flip?'button':'group'}" tabindex="${flip?'0':'-1'}" ${flip?'aria-label="Flashcard: tap to reveal answer" aria-expanded="false"':''}><span class="card-tag">${tag}${state.savedMode?' · '+esc(c.unit_name):''}</span>${art}<div class="card-front">${esc(c.front)}</div><div class="card-back">${esc(c.back)}</div>${c.extra?`<div class="card-extra">${esc(c.extra)}</div>`:''}${flip?'<div class="flip-hint">TAP TO REVEAL ANSWER ↗</div>':''}</div><button class="ask-card-btn" type="button" data-ask-card="${i}" aria-label="Ask about this concept">✦ Ask</button><button class="bookmark-toggle" type="button" data-bookmark="${i}" aria-label="${saved?'Remove bookmark':'Bookmark concept'}" aria-pressed="${saved}">${saved?'🔖 Saved':'🔖 Save'}</button><div class="slide-count">${i+1} / ${cards.length}</div></div>`;
+   return `<div class="feed-slide ${show?'show-slide':''}">${show?showCardMarkup(c,i,cards.length):legacyCardMarkup(c)}${state.demoMode?'':`<button class="ask-card-btn" type="button" data-ask-card="${i}" aria-label="Ask about this concept">✦ Ask</button><button class="bookmark-toggle" type="button" data-bookmark="${i}" aria-label="${saved?'Remove bookmark':'Bookmark concept'}" aria-pressed="${saved}">${saved?'🔖 Saved':'🔖 Save'}</button>`}<div class="slide-count">${i+1} / ${cards.length}</div></div>`;
  }).join('');
  document.querySelectorAll('.flippable').forEach(el=>{
-   el.onclick=()=>{el.classList.toggle('flipped');const revealed=el.classList.contains('flipped');el.setAttribute('aria-expanded',String(revealed));el.setAttribute('aria-label',revealed?'Flashcard: answer shown, tap to hide':'Flashcard: tap to reveal answer');playSound('flip');if(el.closest('.is-active'))playScene(el.closest('.feed-slide'));};
+   el.onclick=()=>{el.classList.toggle('flipped');const revealed=el.classList.contains('flipped');el.setAttribute('aria-expanded',String(revealed));el.setAttribute('aria-label',revealed?'Flashcard: answer shown, tap to hide':'Flashcard: tap to reveal answer');playSound('flip');};
    el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();el.click();}};
  });
  document.querySelectorAll('[data-bookmark]').forEach(button=>button.onclick=()=>toggleBookmark(button));
  document.querySelectorAll('[data-ask-card]').forEach(button=>button.onclick=()=>openAsk(Number(button.dataset.askCard)));
- document.querySelectorAll('.script-replay').forEach(button=>button.onclick=e=>{e.stopPropagation();const slide=button.closest('.feed-slide');if(slide.classList.contains('is-active'))playScene(slide);});
+ document.querySelectorAll('.show-choice').forEach(button=>button.onclick=()=>selectPrediction(button));
+ document.querySelectorAll('[data-watch]').forEach(button=>button.onclick=()=>{const session=showState;if(session?.slide===button.closest('.feed-slide')&&session.phase==='predict')beginExplanation(session);});
+ document.querySelectorAll('[data-replay-show],.script-replay').forEach(button=>button.onclick=e=>{e.stopPropagation();replayShow(button);});
+ document.querySelectorAll('[data-got-it]').forEach(button=>button.onclick=()=>gotIt(button));
+ document.querySelectorAll('[data-next-show]').forEach(button=>button.onclick=nextShowCard);
  $('feedContainer').scrollTop=$('feedContainer').clientHeight*Math.min(Math.max(0,start),Math.max(0,cards.length-1));feedIndex=-1;
- $('feedProgressFill').style.width='0';
- document.querySelector('.feed-progress').setAttribute('aria-valuenow','0');
+ $('feedProgressFill').style.width='0';document.querySelector('.feed-progress').setAttribute('aria-valuenow','0');
  updateFeedPosition();
 }
 async function toggleBookmark(button){
