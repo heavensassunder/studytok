@@ -6,11 +6,12 @@ from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from typing import Literal
 
 from .db import init_db, get_conn, get_setting, set_setting, UPLOAD_DIR
-from .pdf_utils import extract_pdf_text
-from . import gemini, ai
+from .pdf_utils import extract_pdf_pages
+from . import gemini, ai, retrieval
 
 init_db()
 
@@ -38,6 +39,17 @@ class SettingsIn(BaseModel):
 
 class AnswerIn(BaseModel):
     user_answer: str = ""
+
+
+class BookmarkIn(BaseModel):
+    saved: bool
+
+
+class AskIn(BaseModel):
+    source: Literal["feed", "saved"]
+    card_id: int = Field(gt=0)
+    question: str = Field(min_length=1, max_length=500)
+    difficulty: Literal["eli5", "normal", "exam"] = "normal"
 
 
 # ---------- Health ----------
@@ -104,6 +116,17 @@ def list_docs(unit_id: int):
     return [dict(r) for r in rows]
 
 
+@app.get("/api/documents/{doc_id}/file")
+def view_doc(doc_id: int):
+    conn = get_conn()
+    row = conn.execute("SELECT filename, filepath FROM documents WHERE id=?", (doc_id,)).fetchone()
+    conn.close()
+    if not row or not Path(row["filepath"]).is_file():
+        raise HTTPException(404, "PDF not found")
+    return FileResponse(row["filepath"], media_type="application/pdf",
+                        filename=row["filename"], content_disposition_type="inline")
+
+
 @app.post("/api/units/{unit_id}/documents")
 async def upload_doc(unit_id: int, file: UploadFile = File(...)):
     conn = get_conn()
@@ -130,7 +153,9 @@ async def upload_doc(unit_id: int, file: UploadFile = File(...)):
         raise
 
     try:
-        text, pages = extract_pdf_text(str(dest))
+        page_texts = extract_pdf_pages(str(dest))
+        pages = len(page_texts)
+        text = "\n".join(page_texts).strip()
     except ValueError as e:
         try:
             os.remove(dest)
@@ -144,8 +169,10 @@ async def upload_doc(unit_id: int, file: UploadFile = File(...)):
         "INSERT INTO documents(unit_id, filename, filepath, size, pages, char_count, extracted_text) VALUES(?,?,?,?,?,?,?)",
         (unit_id, safe_name, str(dest), size, pages, len(text), text),
     )
-    conn.commit()
     did = cur.lastrowid
+    conn.executemany("INSERT INTO document_pages(document_id, page_number, text) VALUES(?,?,?)",
+                     [(did, i, page) for i, page in enumerate(page_texts, start=1)])
+    conn.commit()
     conn.close()
     return {"id": did, "filename": safe_name, "pages": pages, "char_count": len(text), "size": size}
 
@@ -175,20 +202,86 @@ def _unit_text(unit_id: int) -> str:
 
 
 # ---------- Feed ----------
+def _card_payload(row):
+    card = dict(row)
+    try:
+        card["visual"] = ai.normalize_visual(json.loads(card["visual"] or "{}"))
+    except (ValueError, TypeError):
+        card["visual"] = ai.normalize_visual(None)
+    try:
+        card["scene"] = ai.normalize_scene(json.loads(card["scene"] or "[]"), card["visual"])
+    except (ValueError, TypeError):
+        card["scene"] = []
+    return card
+
+
 @app.get("/api/units/{unit_id}/feed")
 def get_feed(unit_id: int):
     conn = get_conn()
-    rows = conn.execute("SELECT * FROM cards WHERE unit_id=? ORDER BY order_index, id", (unit_id,)).fetchall()
+    rows = conn.execute("""SELECT c.*, (SELECT b.id FROM bookmarks b WHERE b.unit_id=c.unit_id
+        AND b.front=c.front AND b.back=c.back) AS bookmark_id
+        FROM cards c WHERE c.unit_id=? ORDER BY c.order_index, c.id""", (unit_id,)).fetchall()
     conn.close()
-    cards = []
-    for row in rows:
-        card = dict(row)
-        try:
-            card["visual"] = ai.normalize_visual(json.loads(card["visual"] or "{}"))
-        except (ValueError, TypeError):
-            card["visual"] = ai.normalize_visual(None)
-        cards.append(card)
-    return cards
+    return [_card_payload(row) for row in rows]
+
+
+@app.get("/api/bookmarks")
+def list_bookmarks():
+    conn = get_conn()
+    rows = conn.execute("""SELECT b.*, u.name AS unit_name FROM bookmarks b
+        JOIN units u ON u.id=b.unit_id ORDER BY b.saved_at DESC, b.id DESC""").fetchall()
+    conn.close()
+    return [_card_payload(row) for row in rows]
+
+
+@app.put("/api/cards/{card_id}/bookmark")
+def set_bookmark(card_id: int, body: BookmarkIn):
+    conn = get_conn()
+    card = conn.execute("SELECT * FROM cards WHERE id=?", (card_id,)).fetchone()
+    if not card:
+        conn.close()
+        raise HTTPException(404, "Concept not found")
+    if body.saved:
+        conn.execute("""INSERT OR IGNORE INTO bookmarks(unit_id,type,front,back,extra,hook,visual,scene)
+            VALUES(?,?,?,?,?,?,?,?)""", (card["unit_id"], card["type"], card["front"],
+                               card["back"], card["extra"], card["hook"], card["visual"], card["scene"]))
+    else:
+        conn.execute("DELETE FROM bookmarks WHERE unit_id=? AND front=? AND back=?",
+                     (card["unit_id"], card["front"], card["back"]))
+    conn.commit()
+    row = conn.execute("SELECT id FROM bookmarks WHERE unit_id=? AND front=? AND back=?",
+                       (card["unit_id"], card["front"], card["back"])).fetchone()
+    conn.close()
+    return {"saved": bool(row), "bookmark_id": row["id"] if row else None}
+
+
+@app.delete("/api/bookmarks/{bookmark_id}")
+def delete_bookmark(bookmark_id: int):
+    conn = get_conn()
+    cur = conn.execute("DELETE FROM bookmarks WHERE id=?", (bookmark_id,))
+    conn.commit()
+    conn.close()
+    if not cur.rowcount:
+        raise HTTPException(404, "Bookmark not found")
+    return {"ok": True}
+
+
+@app.post("/api/ask")
+def ask_card(body: AskIn):
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(400, "Enter a question.")
+    table = "cards" if body.source == "feed" else "bookmarks"
+    conn = get_conn()
+    card = conn.execute(f"SELECT unit_id,front,back FROM {table} WHERE id=?", (body.card_id,)).fetchone()
+    conn.close()
+    if not card:
+        raise HTTPException(404, "Concept not found")
+    passages = retrieval.retrieve(card["unit_id"], question, card["front"] + " " + card["back"])
+    try:
+        return ai.answer_from_pages(question, dict(card), passages, body.difficulty)
+    except (RuntimeError, ValueError) as e:
+        raise HTTPException(502, str(e))
 
 
 @app.post("/api/units/{unit_id}/generate-feed")
@@ -204,9 +297,10 @@ def generate_feed(unit_id: int):
     conn.execute("DELETE FROM cards WHERE unit_id=?", (unit_id,))
     for i, c in enumerate(cards):
         conn.execute(
-            "INSERT INTO cards(unit_id, type, front, back, extra, visual, order_index) VALUES(?,?,?,?,?,?,?)",
-            (unit_id, c["type"], c["front"], c["back"], c["extra"],
-             json.dumps(ai.normalize_visual(c.get("visual"))), i),
+            "INSERT INTO cards(unit_id, type, front, back, extra, hook, visual, scene, order_index) VALUES(?,?,?,?,?,?,?,?,?)",
+            (unit_id, c["type"], c["front"], c["back"], c["extra"], c.get("hook", ""),
+             json.dumps(ai.normalize_visual(c.get("visual"))),
+             json.dumps(ai.normalize_scene(c.get("scene"), c.get("visual"))), i),
         )
     conn.commit()
     conn.close()
