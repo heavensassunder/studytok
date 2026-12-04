@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#0f0f14">
 <title>StudyTok — TikTok for Studying</title>
 <link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/visuals.css">
 </head>
 <body>
 <header class="topbar">
@@ -73,8 +74,12 @@
     <div class="feed-top">
       <button class="btn ghost" onclick="showView('unit')">← Back</button>
       <strong id="feedTitle">Feed</strong>
-      <button class="btn ghost" onclick="generateFeed(true)">↻ Regenerate</button>
+      <div class="feed-actions">
+        <button id="feedSound" class="btn ghost sound-toggle" type="button" onclick="toggleSounds()" aria-label="Turn on sound effects" aria-pressed="false" title="Sound effects off">🔇</button>
+        <button class="btn ghost" type="button" onclick="generateFeed(true)" title="Regenerate feed" aria-label="Regenerate feed">↻</button>
+      </div>
     </div>
+    <div class="feed-progress" role="progressbar" aria-label="Study feed progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="feedProgressFill"></span></div>
     <div id="feedContainer" class="feed"></div>
     <div id="feedEmpty" class="empty hidden">No cards yet. Go back and tap <b>Generate Feed</b>.</div>
     <div class="feed-hint">👆 Swipe up / down • Tap a flashcard to flip</div>
@@ -121,6 +126,14 @@
     </div>
 
     <div class="card">
+      <h3>🎨 Feed experience</h3>
+      <label class="check"><input type="checkbox" id="enableMotion"> Animate study visuals</label>
+      <p class="muted small">Uses your device’s reduced-motion preference until you change it here. Turning animations off leaves the diagrams visible.</p>
+      <label class="check"><input type="checkbox" id="enableSounds"> Subtle sound effects for swipes, flips &amp; quiz answers</label>
+      <p class="muted small">Sounds are off by default. No speech or narration. Preferences are saved only in this browser.</p>
+    </div>
+
+    <div class="card">
       <h3>ℹ️ About</h3>
       <p class="muted small">StudyTok v1 • PDFs, notes, and keys are stored locally in SQLite; selected PDF text and written answers are sent to Gemini for AI. Use only on your own device — there is no login or multi-user security. No Node.js needed.</p>
     </div>
@@ -136,6 +149,7 @@
 
 <div id="toast" class="toast hidden"></div>
 
+<script src="/static/visuals.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

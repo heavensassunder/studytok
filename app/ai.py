@@ -8,6 +8,31 @@ import re
 from . import gemini
 
 MAX_CHARS = 24000  # ~6000 tokens, safe for free tier
+VISUAL_KINDS = {"abstract", "flow", "cycle", "compare", "orbit", "cell_division", "character", "graph"}
+
+
+def normalize_visual(value) -> dict:
+    """Treat AI visual suggestions as *data*, never executable markup/code."""
+    if not isinstance(value, dict):
+        return {"kind": "abstract", "labels": [], "caption": ""}
+    kind = value.get("kind")
+    if not isinstance(kind, str) or kind not in VISUAL_KINDS:
+        kind = "abstract"
+    labels = value.get("labels", [])
+    if not isinstance(labels, list):
+        labels = []
+    labels = [v.strip()[:36] for v in labels if isinstance(v, str) and v.strip()][:4]
+    caption = value.get("caption", "")
+    caption = caption.strip()[:90] if isinstance(caption, str) else ""
+    # Specific scenes require labels from the source. Never imply a process
+    # or relationship when the model did not provide enough information.
+    minimums = {"flow": 2, "cycle": 2, "compare": 2, "orbit": 2,
+                "cell_division": 2, "character": 1, "graph": 2}
+    if len(labels) < minimums.get(kind, 0):
+        kind = "abstract"
+        labels = []
+        caption = ""
+    return {"kind": kind, "labels": labels, "caption": caption}
 
 
 def _clean_json(raw: str) -> str:
@@ -70,8 +95,9 @@ Mix these types:
 Rules:
 - Each card must be SHORT (max ~40 words per side). TikTok-style, not an essay.
 - Only use facts from the text. Do not invent.
-- Return ONLY a JSON array, no other text. Each item: {{"type": "...", "front": "...", "back": "...", "extra": ""}}
+- Return ONLY a JSON array, no other text. Each item: {{"type": "...", "front": "...", "back": "...", "extra": "", "visual": {{"kind": "flow", "labels": ["step 1", "step 2"], "caption": ""}}}}
 - "extra" can be a short hint or empty string.
+- Add a simple educational visual when useful, using one of these kinds: "flow" (2-4 ordered steps), "cycle" (2-4 repeating stages), "compare" (2 things contrasted), "orbit" (a central concept plus 1-3 related parts), "cell_division" (a cell splitting into two, only for that subject), "character" (a person demonstrating an action), "graph" (a trend with 2 labeled endpoints). Use "abstract" for anything that does not fit. Labels must be SHORT, taken from the source text, and in order. For character, label the action; for graph, only depict a rising trend if the text actually describes one; otherwise use abstract. No invented values or scientific claims. Caption is optional, max 10 words. The visuals are simplified concept sketches, not factual diagrams. Do not return HTML, SVG or JavaScript.
 
 Study text:
 ---
@@ -92,7 +118,9 @@ Study text:
         back = str(item.get("back", "")).strip()
         if not front:
             continue
-        cards.append({"type": t, "front": front, "back": back, "extra": str(item.get("extra", "")).strip()})
+        cards.append({"type": t, "front": front, "back": back,
+                      "extra": str(item.get("extra", "")).strip(),
+                      "visual": normalize_visual(item.get("visual"))})
     if not cards:
         raise ValueError("AI returned no usable cards. Try again.")
     return cards
