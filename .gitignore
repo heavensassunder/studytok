@@ -1,0 +1,7 @@
+# Personal local data (includes PDFs and API keys)
+data/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.log
