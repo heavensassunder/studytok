@@ -61,14 +61,52 @@ def test_feed_generation(client, monkeypatch):
     uid = make_unit(client)
     monkeypatch.setattr(main.ai, 'generate_feed_cards', lambda text: [
         {'type': 'flashcard', 'front': 'What is mitosis?', 'back': 'Creates two daughter cells', 'extra': '',
-         'visual': {'kind': 'cell_division', 'labels': ['Parent cell', 'Daughter cells'], 'caption': 'Concept sketch'}}
+         'hook': '', 'visual': {'kind': 'cell_division', 'labels': ['Parent cell', 'Daughter cells'], 'caption': 'Concept sketch', 'icon': 'cell'},
+         'scene': [{'action': a, 'text': t} for a,t in zip(
+             ('enter','draw','point','caption'),
+             ('Mitosis','Parent cell','Two daughter cells','Mitosis creates two identical daughter cells'))]}
     ])
     assert client.post(f'/api/units/{uid}/generate-feed').json()['count'] == 1
     card = client.get(f'/api/units/{uid}/feed').json()[0]
     assert card['front'] == 'What is mitosis?'
-    assert card['visual'] == {'kind': 'cell_division', 'labels': ['Parent cell', 'Daughter cells'], 'caption': 'Concept sketch'}
+    assert card['visual'] == {'kind': 'cell_division', 'labels': ['Parent cell', 'Daughter cells'], 'caption': 'Concept sketch', 'icon': 'cell'}
+    assert [beat['action'] for beat in card['scene']] == ['enter','draw','point','caption']
+    saved = client.put(f'/api/cards/{card["id"]}/bookmark', json={'saved': True})
+    assert saved.status_code == 200
+    assert saved.json()['saved'] is True
+    assert len(client.get('/api/bookmarks').json()) == 1
+    assert client.get(f'/api/units/{uid}/feed').json()[0]['bookmark_id'] == saved.json()['bookmark_id']
+    # Bookmark is a snapshot, not a pointer to a card that regeneration deletes.
     assert client.delete(f'/api/units/{uid}/feed').status_code == 200
     assert client.get(f'/api/units/{uid}/feed').json() == []
+    assert client.get('/api/bookmarks').json()[0]['front'] == card['front']
+    assert client.get('/api/bookmarks').json()[0]['scene'] == card['scene']
+    assert client.delete(f'/api/bookmarks/{saved.json()["bookmark_id"]}').status_code == 200
+    assert client.get('/api/bookmarks').json() == []
+
+
+def test_bookmark_idempotent_and_unit_delete(client, monkeypatch):
+    uid = make_unit(client)
+    monkeypatch.setattr(main.ai, 'generate_feed_cards', lambda text: [
+        {'type': 'key_point', 'front': 'Two cells', 'back': 'From one parent cell', 'extra': '',
+         'hook': 'How can one cell become two?'}])
+    client.post(f'/api/units/{uid}/generate-feed')
+    card_id = client.get(f'/api/units/{uid}/feed').json()[0]['id']
+    assert client.get(f'/api/units/{uid}/feed').json()[0]['hook'] == 'How can one cell become two?'
+    path = f'/api/cards/{card_id}/bookmark'
+    assert client.put(path, json={'saved': True}).json()['saved']
+    assert client.put(path, json={'saved': True}).json()['saved']
+    assert len(client.get('/api/bookmarks').json()) == 1
+    client.post(f'/api/units/{uid}/generate-feed')
+    assert len(client.get('/api/bookmarks').json()) == 1
+    assert client.get(f'/api/units/{uid}/feed').json()[0]['bookmark_id']
+    assert client.put(path, json={'saved': False}).status_code == 404  # old card was replaced
+    new_id = client.get(f'/api/units/{uid}/feed').json()[0]['id']
+    assert not client.put(f'/api/cards/{new_id}/bookmark', json={'saved': False}).json()['saved']
+    assert client.get('/api/bookmarks').json() == []
+    client.put(f'/api/cards/{new_id}/bookmark', json={'saved': True})
+    assert client.delete(f'/api/units/{uid}').status_code == 200
+    assert client.get('/api/bookmarks').json() == []
 
 
 def test_quiz_grading_and_hidden_answers(client, monkeypatch):

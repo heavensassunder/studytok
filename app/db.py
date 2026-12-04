@@ -41,6 +41,13 @@ def init_db():
         uploaded_at TEXT DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS document_pages (
+        document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+        page_number INTEGER NOT NULL,
+        text TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY(document_id, page_number)
+    );
+
     CREATE TABLE IF NOT EXISTS cards (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         unit_id INTEGER NOT NULL REFERENCES units(id) ON DELETE CASCADE,
@@ -48,7 +55,9 @@ def init_db():
         front TEXT NOT NULL,
         back TEXT DEFAULT '',
         extra TEXT DEFAULT '',
+        hook TEXT DEFAULT '',
         visual TEXT DEFAULT '{}',
+        scene TEXT DEFAULT '[]',
         order_index INTEGER DEFAULT 0,
         created_at TEXT DEFAULT (datetime('now'))
     );
@@ -91,14 +100,36 @@ def init_db():
         created_at TEXT DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS bookmarks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        unit_id INTEGER NOT NULL REFERENCES units(id) ON DELETE CASCADE,
+        type TEXT NOT NULL,
+        front TEXT NOT NULL,
+        back TEXT NOT NULL DEFAULT '',
+        extra TEXT NOT NULL DEFAULT '',
+        hook TEXT NOT NULL DEFAULT '',
+        visual TEXT NOT NULL DEFAULT '{}',
+        scene TEXT NOT NULL DEFAULT '[]',
+        saved_at TEXT DEFAULT (datetime('now')),
+        UNIQUE(unit_id, front, back)
+    );
+    CREATE INDEX IF NOT EXISTS idx_bookmarks_unit ON bookmarks(unit_id);
+
     CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
     );
     """)
     # Upgrade installations created before animated cards, preserving saved cards.
-    if "visual" not in {row[1] for row in c.execute("PRAGMA table_info(cards)")}:
+    columns = {row[1] for row in c.execute("PRAGMA table_info(cards)")}
+    if "visual" not in columns:
         c.execute("ALTER TABLE cards ADD COLUMN visual TEXT DEFAULT '{}'")
+    if "scene" not in columns:
+        c.execute("ALTER TABLE cards ADD COLUMN scene TEXT DEFAULT '[]'")
+    if "hook" not in columns:
+        c.execute("ALTER TABLE cards ADD COLUMN hook TEXT DEFAULT ''")
+    if "hook" not in {row[1] for row in c.execute("PRAGMA table_info(bookmarks)")}:
+        c.execute("ALTER TABLE bookmarks ADD COLUMN hook TEXT DEFAULT ''")
     # Default settings
     defaults = {
         "model": "gemini-2.5-flash",

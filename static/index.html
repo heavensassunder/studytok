@@ -72,17 +72,27 @@
   <!-- FEED (TikTok style) -->
   <section id="view-feed" class="view feed-view">
     <div class="feed-top">
-      <button class="btn ghost" onclick="showView('unit')">← Back</button>
+      <button class="btn ghost" onclick="backFromFeed()">← Back</button>
       <strong id="feedTitle">Feed</strong>
       <div class="feed-actions">
         <button id="feedSound" class="btn ghost sound-toggle" type="button" onclick="toggleSounds()" aria-label="Turn on sound effects" aria-pressed="false" title="Sound effects off">🔇</button>
-        <button class="btn ghost" type="button" onclick="generateFeed(true)" title="Regenerate feed" aria-label="Regenerate feed">↻</button>
+        <button id="feedMusic" class="btn ghost music-toggle" type="button" onclick="toggleMusic()" aria-label="Turn on ambient music" aria-pressed="false" title="Music off">♪</button>
+        <button id="feedRegenerate" class="btn ghost" type="button" onclick="generateFeed(true)" title="Regenerate feed" aria-label="Regenerate feed">↻</button>
       </div>
     </div>
     <div class="feed-progress" role="progressbar" aria-label="Study feed progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="feedProgressFill"></span></div>
     <div id="feedContainer" class="feed"></div>
     <div id="feedEmpty" class="empty hidden">No cards yet. Go back and tap <b>Generate Feed</b>.</div>
     <div class="feed-hint">👆 Swipe up / down • Tap a flashcard to flip</div>
+  </section>
+
+  <!-- SAVED CONCEPTS -->
+  <section id="view-saved" class="view">
+    <h2>🔖 Saved concepts</h2>
+    <p class="muted">The important ideas you bookmark stay here even if you regenerate a feed.</p>
+    <button id="studySavedButton" class="btn primary hidden" onclick="openSavedFeed()">▶ Study saved concepts</button>
+    <div id="savedList"></div>
+    <div id="savedEmpty" class="empty">No saved concepts yet. Tap 🔖 on a feed card to keep it.</div>
   </section>
 
   <!-- QUIZ -->
@@ -129,8 +139,11 @@
       <h3>🎨 Feed experience</h3>
       <label class="check"><input type="checkbox" id="enableMotion"> Animate study visuals</label>
       <p class="muted small">Uses your device’s reduced-motion preference until you change it here. Turning animations off leaves the diagrams visible.</p>
-      <label class="check"><input type="checkbox" id="enableSounds"> Subtle sound effects for swipes, flips &amp; quiz answers</label>
-      <p class="muted small">Sounds are off by default. No speech or narration. Preferences are saved only in this browser.</p>
+      <label class="check"><input type="checkbox" id="enableSounds"> Subtle sound effects for swipes, flips, reveals &amp; quiz answers</label>
+      <label class="check"><input type="checkbox" id="enableMusic"> Quiet instrumental ambient music in the feed</label>
+      <label class="music-control">Music style <select id="musicStyle"><option value="calm">Calm ambient</option><option value="pulse">Focus pulse</option></select></label>
+      <label class="music-control">Music volume <input id="musicVolume" type="range" min="0" max="100" value="30"></label>
+      <p class="muted small">Sounds and music are off by default. Music is synthesized locally, pauses outside the feed and when the tab is hidden. No speech or narration. Preferences are saved in this browser.</p>
     </div>
 
     <div class="card">
@@ -143,9 +156,30 @@
 <nav class="bottom-nav">
   <button data-nav="home" class="active" onclick="navTo('home')">🏠<span>Home</span></button>
   <button data-nav="feed" onclick="navTo('feed')">🎬<span>Feed</span></button>
+  <button data-nav="saved" onclick="navTo('saved')">🔖<span>Saved</span></button>
   <button data-nav="quiz" onclick="navTo('quiz')">📝<span>Quiz</span></button>
   <button data-nav="settings" onclick="navTo('settings')">⚙️<span>Keys</span></button>
 </nav>
+
+<div id="askOverlay" class="ask-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="askTitle">
+  <div class="ask-panel">
+    <button id="askClose" type="button" class="ask-close" onclick="closeAsk()" aria-label="Close follow-up">✕</button>
+    <div class="ask-kicker">✦ PROF. PIP · YOUR PDF TUTOR</div>
+    <h2 id="askTitle">Ask about this concept</h2>
+    <p id="askConcept" class="muted small"></p>
+    <div class="difficulty-dial" role="group" aria-label="Explanation difficulty">
+      <button type="button" data-difficulty="eli5" aria-pressed="false">🌱 ELI5</button>
+      <button type="button" data-difficulty="normal" aria-pressed="true">📖 Normal</button>
+      <button type="button" data-difficulty="exam" aria-pressed="false">🎓 Exam</button>
+    </div>
+    <button type="button" class="btn ask-explain" onclick="askFollowup('Explain this concept')">✨ Explain at this level</button>
+    <label for="askQuestion">Or ask a follow-up</label>
+    <textarea id="askQuestion" rows="2" maxlength="500" placeholder="e.g. Give me an example from the PDF…"></textarea>
+    <button id="askSubmit" class="btn primary" type="button" onclick="askFollowup()">Ask using my PDF →</button>
+    <div id="askResult" class="ask-result" aria-live="polite"></div>
+    <p class="muted small">Answers use retrieved passages from your uploaded PDF(s). Check the cited page—AI can make mistakes. Each question uses a Gemini request.</p>
+  </div>
+</div>
 
 <div id="toast" class="toast hidden"></div>
 
