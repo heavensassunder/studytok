@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0f0f14">
+<title>StudyTok — TikTok for Studying</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="logo">🎓 Study<span>Tok</span></div>
+  <div id="keyStatus" class="key-status" title="Gemini keys">—</div>
+</header>
+
+<main id="app">
+
+  <!-- HOME -->
+  <section id="view-home" class="view active">
+    <div class="hero">
+      <h1>Study like TikTok.<br><span>Learn like a pro.</span></h1>
+      <p>Upload PDFs → AI turns them into swipeable study cards &amp; quizzes.</p>
+    </div>
+
+    <div class="card">
+      <h3>➕ New Unit</h3>
+      <input id="unitName" type="text" placeholder="e.g. Biology 101, Maths, History…" maxlength="80">
+      <input id="unitDesc" type="text" placeholder="Description (optional)" maxlength="120">
+      <button class="btn primary" onclick="createUnit()">Create Unit</button>
+    </div>
+
+    <h3 class="section-title">Your Units</h3>
+    <div id="unitsList"></div>
+    <div id="unitsEmpty" class="empty">No units yet. Create your first one above 👆</div>
+  </section>
+
+  <!-- UNIT DETAIL -->
+  <section id="view-unit" class="view">
+    <button class="btn ghost" onclick="showView('home')">← All Units</button>
+    <h2 id="unitTitle">Unit</h2>
+    <p id="unitDescText" class="muted"></p>
+
+    <div class="card">
+      <h3>📄 Documents (PDF)</h3>
+      <div id="docsList"></div>
+      <label class="upload-box">
+        <input type="file" id="pdfInput" accept=".pdf" hidden>
+        <span>📤 Tap to upload PDF</span>
+        <small>Text-based PDFs work best</small>
+      </label>
+      <div id="uploadStatus" class="status"></div>
+    </div>
+
+    <div class="card">
+      <h3>✨ AI Actions</h3>
+      <button class="btn primary" onclick="generateFeed()">🎬 Generate TikTok Feed</button>
+      <button class="btn secondary" onclick="generateQuiz()">📝 Generate Quiz</button>
+      <div class="row">
+        <button class="btn" onclick="openFeed()">▶ View Feed</button>
+        <button class="btn" onclick="openQuiz()">📝 View Quiz</button>
+      </div>
+      <div id="aiStatus" class="status"></div>
+      <p class="muted small">Add a Gemini key in Settings to generate cards &amp; quizzes from your PDF. For long documents, excerpts across the text are sampled.</p>
+    </div>
+
+    <div class="card danger-zone">
+      <button class="btn danger" onclick="deleteCurrentUnit()">🗑 Delete this Unit</button>
+    </div>
+  </section>
+
+  <!-- FEED (TikTok style) -->
+  <section id="view-feed" class="view feed-view">
+    <div class="feed-top">
+      <button class="btn ghost" onclick="showView('unit')">← Back</button>
+      <strong id="feedTitle">Feed</strong>
+      <button class="btn ghost" onclick="generateFeed(true)">↻ Regenerate</button>
+    </div>
+    <div id="feedContainer" class="feed"></div>
+    <div id="feedEmpty" class="empty hidden">No cards yet. Go back and tap <b>Generate Feed</b>.</div>
+    <div class="feed-hint">👆 Swipe up / down • Tap a flashcard to flip</div>
+  </section>
+
+  <!-- QUIZ -->
+  <section id="view-quiz" class="view">
+    <button class="btn ghost" onclick="showView('unit')">← Back</button>
+    <h2>📝 Quiz</h2>
+    <div id="quizMeta" class="muted"></div>
+    <div id="quizScore" class="score-bar hidden"></div>
+    <div id="quizList"></div>
+    <div id="quizEmpty" class="empty">No quiz yet. Generate one from the Unit page.</div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="view-settings" class="view">
+    <h2>⚙️ Settings — Gemini Keys</h2>
+    <p class="muted">Paste your <b>free</b> Gemini API keys (from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com</a>). When one runs out of quota, StudyTok <b>auto-rotates</b> to the next.</p>
+
+    <div class="card">
+      <h3>🔑 Add a Key</h3>
+      <input id="keyLabel" type="text" placeholder="Label (optional, e.g. My free key 1)" maxlength="60">
+      <textarea id="keyInput" rows="2" placeholder="Paste Gemini API key here…"></textarea>
+      <button class="btn primary" onclick="addKey()">Add Key</button>
+      <div id="keyStatusMsg" class="status"></div>
+    </div>
+
+    <div class="card">
+      <h3>Keys <button class="btn small ghost" onclick="resetAllKeys()">↻ Reset exhausted</button></h3>
+      <div id="keysList"></div>
+      <div id="keysEmpty" class="empty">No keys yet — add a Gemini key to generate notes and quizzes.</div>
+    </div>
+
+    <div class="card">
+      <h3>🤖 AI Settings</h3>
+      <label>Model
+        <input id="modelSelect" type="text" list="modelOptions" value="gemini-2.5-flash" placeholder="Gemini model ID" autocomplete="off">
+        <datalist id="modelOptions"><option value="gemini-2.5-flash"><option value="gemini-2.5-flash-lite"></datalist>
+      </label>
+      <label class="check"><input type="checkbox" id="autoRotate"> Auto-rotate keys when one exhausts</label>
+      <button class="btn secondary" onclick="saveSettings()">Save Settings</button>
+      <div id="settingsStatus" class="status"></div>
+    </div>
+
+    <div class="card">
+      <h3>ℹ️ About</h3>
+      <p class="muted small">StudyTok v1 • PDFs, notes, and keys are stored locally in SQLite; selected PDF text and written answers are sent to Gemini for AI. Use only on your own device — there is no login or multi-user security. No Node.js needed.</p>
+    </div>
+  </section>
+</main>
+
+<nav class="bottom-nav">
+  <button data-nav="home" class="active" onclick="navTo('home')">🏠<span>Home</span></button>
+  <button data-nav="feed" onclick="navTo('feed')">🎬<span>Feed</span></button>
+  <button data-nav="quiz" onclick="navTo('quiz')">📝<span>Quiz</span></button>
+  <button data-nav="settings" onclick="navTo('settings')">⚙️<span>Keys</span></button>
+</nav>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
