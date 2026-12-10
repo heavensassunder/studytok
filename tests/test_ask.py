@@ -40,7 +40,7 @@ def setup_card(client, monkeypatch):
     pdf = make_pdf(['Mitosis produces two identical daughter cells.',
                     'Chlorophyll absorbs light energy for photosynthesis.'])
     assert client.post(f'/api/units/{uid}/documents', files={'file': ('science.pdf', pdf, 'application/pdf')}).status_code == 200
-    monkeypatch.setattr(main.ai, 'generate_feed_cards', lambda _: [
+    monkeypatch.setattr(main.ai, 'generate_feed_cards', lambda _, covered=None: [
         {'type':'key_point', 'front':'Plants and light', 'back':'Chlorophyll absorbs light', 'extra':''}])
     client.post(f'/api/units/{uid}/generate-feed')
     return uid, client.get(f'/api/units/{uid}/feed').json()[0]['id']

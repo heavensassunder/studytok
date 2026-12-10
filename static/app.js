@@ -1,7 +1,7 @@
 /* StudyTok — dependency-free mobile UI */
 'use strict';
 const $ = id => document.getElementById(id);
-const state = {unit: null, quiz: null, busy: false, savedMode: false, demoMode: false, askCard: null, askToken: 0};
+const state = {unit: null, quiz: null, busy: false, savedMode: false, demoMode: false, historyOrigin: false, askCard: null, askToken: 0};
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Per-browser preferences: silent by default; respect system reduced-motion by default.
 const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -70,8 +70,9 @@ function status(id, message, kind='') {const el=$(id); el.textContent=message; e
 let toastTimer;
 function toast(message) { const el=$('toast'); el.textContent=message; el.classList.remove('hidden'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.classList.add('hidden'),3500); }
 function showView(view) {
+  if(view!=='feed'&&document.body.classList.contains('in-feed'))saveHistoryPosition(feedIndex);
   document.querySelectorAll('.view').forEach(el=>el.classList.toggle('active',el.id==='view-'+view));
-  document.querySelectorAll('[data-nav]').forEach(el=>el.classList.toggle('active',el.dataset.nav===(view==='feed'&&state.savedMode?'saved':view) || (view==='unit'&&el.dataset.nav==='home')));
+  document.querySelectorAll('[data-nav]').forEach(el=>el.classList.toggle('active',el.dataset.nav===(view==='feed'?(state.savedMode?'saved':state.historyOrigin?'history':'feed'):view) || (view==='unit'&&el.dataset.nav==='home')));
   document.body.classList.toggle('in-feed',view==='feed');
   if (view!=='feed') stopScene();
   updateMusic();
@@ -79,6 +80,7 @@ function showView(view) {
   if (view==='home') loadUnits();
   if (view==='settings') loadSettings();
   if (view==='saved') loadSaved();
+  if (view==='history') loadHistory();
 }
 function navTo(view){
   if (view==='feed') {if (!state.unit) {toast('Open a unit first to see its feed.');return;} openFeed();return;}
@@ -102,7 +104,50 @@ async function loadDocs(){if(!state.unit)return;try{const docs=await api(`/units
 $('pdfInput').addEventListener('change',async e=>{const file=e.target.files[0];if(!file||!state.unit)return;if(!file.name.toLowerCase().endsWith('.pdf')){status('uploadStatus','Please select a PDF.','error');return;} const fd=new FormData();fd.append('file',file);status('uploadStatus',`Reading ${file.name}…`,'busy');try{const d=await api(`/units/${state.unit.id}/documents`,{method:'POST',body:fd});status('uploadStatus',`✓ Uploaded ${d.filename} (${d.pages} pages)`,'success');await loadDocs();}catch(err){status('uploadStatus',err.message,'error');}e.target.value='';});
 async function deleteDoc(id){if(!confirm('Delete this PDF? Existing AI cards and quizzes will remain until regenerated.'))return;try{await api(`/documents/${id}`,{method:'DELETE'});await loadDocs();toast('PDF removed.');}catch(e){toast(e.message);}}
 async function deleteCurrentUnit(){if(!state.unit||!confirm(`Delete "${state.unit.name}" and all its PDFs, cards and quizzes? This cannot be undone.`))return;try{await api(`/units/${state.unit.id}`,{method:'DELETE'});state.unit=null;state.quiz=null;showView('home');toast('Unit deleted.');}catch(e){toast(e.message);}}
-async function generateFeed(inFeed=false){if(!state.unit||state.busy)return;state.busy=true;status('aiStatus','✨ Creating study cards from your PDF… This may take a moment.','busy');try{const r=await api(`/units/${state.unit.id}/generate-feed`,{method:'POST'});status('aiStatus',`✓ Created ${r.count} cards. Happy studying!`,'success');toast(`✨ ${r.count} study cards ready!`);await openFeed();}catch(e){status('aiStatus',e.message,'error');toast(e.message);}finally{state.busy=false;}}
+async function generateFeed(inFeed=false){
+ if(!state.unit||state.busy)return;
+ state.busy=true;
+ status('aiStatus','✨ Finding new concepts in your PDF pages…','busy');
+ try{
+   const r=await api(`/units/${state.unit.id}/generate-feed`,{method:'POST'});
+   if(!r.count){
+     const message=`No new cards found in this section (${r.duplicates_skipped} repeats skipped). Try another PDF or review your history.`;
+     status('aiStatus',message,'success');toast(message);
+     return;
+   }
+   status('aiStatus',`✓ Added ${r.count} new cards. ${r.total} total in history.`,'success');
+   toast(`✨ ${r.count} new cards added!`);
+   if(document.body.classList.contains('in-feed'))saveHistoryPosition(feedIndex);
+   await openFeed(state.historyOrigin);
+ }catch(e){status('aiStatus',e.message,'error');toast(e.message);}
+ finally{state.busy=false;}
+}
+async function loadHistory(){
+ try{
+   await progressQueue;
+   const units=await api('/history');
+   $('historyEmpty').classList.toggle('hidden',!!units.length);
+   $('historyList').innerHTML=units.map(u=>`<article class="history-unit"><h3>📚 ${esc(u.name)}</h3><p>${u.count} card${u.count===1?'':'s'} · ${!u.count?'No cards yet':u.next_index>=u.count?'All caught up':`Next: ${u.next_index+1} of ${u.count}`}</p><div class="row"><button class="btn primary" type="button" data-history-unit="${u.id}" ${u.count?'':'disabled'}>${u.next_index>=u.count&&u.count?'View finished history':'▶ Continue'}</button></div></article>`).join('');
+   document.querySelectorAll('[data-history-unit]').forEach(button=>button.onclick=()=>openHistoryUnit(Number(button.dataset.historyUnit)));
+ }catch(e){toast(e.message);}
+}
+async function openHistoryUnit(id){
+ try{
+   const units=await api('/units');
+   const unit=units.find(u=>u.id===id);
+   if(!unit)throw new Error('Unit not found');
+   state.unit=unit;state.quiz=null;
+   await openFeed(true);
+ }catch(e){toast(e.message);}
+}
+let progressQueue=Promise.resolve();
+let historySaveWarned=false;
+function saveHistoryPosition(index){
+ if(state.savedMode||state.demoMode||!state.unit||index<0||index>=feedCards.length)return;
+ const card=feedCards[index], unitId=state.unit.id;
+ // Serialize writes so quick swipes cannot let an older request overwrite the latest position.
+ progressQueue=progressQueue.catch(()=>{}).then(()=>api(`/units/${unitId}/history`,jsonOptions('PUT',{last_viewed_id:card.id}))).then(()=>{historySaveWarned=false;}).catch(()=>{if(!historySaveWarned){toast('Could not save your history position. Check the server.');historySaveWarned=true;}});
+}
 let feedIndex = -1;
 let feedFrame = 0;
 let feedCards = [];
@@ -231,18 +276,22 @@ function gotIt(button){
 function nextShowCard(){
   stopScene();
   const feed=$('feedContainer');
-  if(feedIndex>=feedCards.length-1){
-    if(showState?.phase!=='done' && showState?.slide?.classList.contains('show-slide')){
-      const stage=showState.slide.querySelector('.show-stage');
-      stage.dataset.beat='3';
-      stage.querySelectorAll('.script-steps i').forEach(bar=>bar.classList.add('done'));
-      showState.slide.querySelector('.show-predict').classList.add('hidden');
-      finishExplanation(showState);
-    }
-    toast(`Class dismissed! ⚡ ${state.demoMode?demoXP:showXP} XP · 🔥 ${state.demoMode?demoStreak:showStreak} streak`);return;
+  if(state.demoMode&&feedIndex>=feedCards.length-1){
+    toast(`Class dismissed! ⚡ ${demoXP} XP · 🔥 ${demoStreak} streak`);return;
   }
+  if(state.savedMode&&feedIndex>=feedCards.length-1){toast('End of saved concepts. Swipe back to review.');return;}
+  if(feedIndex<0||feedIndex>=feedCards.length)return;
+  saveHistoryPosition(feedIndex);
   showState=null;
   feed.scrollTo({top:(feedIndex+1)*feed.clientHeight,behavior:motionOn()?'smooth':'instant'});
+}
+async function restartHistory(){
+ if(!state.unit||state.savedMode||state.demoMode)return;
+ try{
+   await progressQueue;
+   await api(`/units/${state.unit.id}/history`,jsonOptions('PUT',{last_viewed_id:null}));
+   await renderFeed(feedCards,0);
+ }catch(e){toast(e.message);}
 }
 function updateFeedPosition(){
   feedFrame=0;
@@ -251,6 +300,7 @@ function updateFeedPosition(){
   if(!slides.length||!feed.clientHeight)return;
   const next=Math.min(slides.length-1,Math.max(0,Math.round(feed.scrollTop/feed.clientHeight)));
   if(next===feedIndex)return;
+  if(feedIndex>=0)saveHistoryPosition(feedIndex);
   slides.forEach((slide,i)=>slide.classList.toggle('is-active',i===next));
   $('feedProgressFill').style.width=`${((next+1)/slides.length)*100}%`;
   document.querySelector('.feed-progress').setAttribute('aria-valuenow',String(Math.round(((next+1)/slides.length)*100)));
@@ -258,7 +308,7 @@ function updateFeedPosition(){
   feedIndex=next;showState=null;playScene(slides[next]);
 }
 $('feedContainer').addEventListener('scroll',()=>{if(!feedFrame)feedFrame=requestAnimationFrame(updateFeedPosition);},{passive:true});
-function backFromFeed(){showView(state.demoMode?'home':state.savedMode?'saved':'unit');}
+function backFromFeed(){showView(state.demoMode?'home':state.savedMode?'saved':state.historyOrigin?'history':'unit');}
 function openDemo(){
   state.demoMode=true;state.savedMode=false;
   demoXP=0;demoStreak=0;demoRewards=new Set();
@@ -272,12 +322,16 @@ function openDemo(){
            {action:'point',text:'Two daughter cells'},{action:'caption',text:'Two matching daughter cells are formed.'}],
     prediction:{question:'How many daughter cells form?',options:['Two','Four'],correct_index:0}}]);
 }
-async function openFeed(){
+async function openFeed(fromHistory=false){
  if(!state.unit)return;
- state.savedMode=false;state.demoMode=false;
+ state.savedMode=false;state.demoMode=false;state.historyOrigin=fromHistory;
  showView('feed');$('feedTitle').textContent=state.unit.name;
  $('feedRegenerate').classList.remove('hidden');
- try{await renderFeed(await api(`/units/${state.unit.id}/feed`));}catch(e){toast(e.message);}
+ try{
+   await progressQueue;
+   const [cards, progress]=await Promise.all([api(`/units/${state.unit.id}/feed`),api(`/units/${state.unit.id}/history`)]);
+   await renderFeed(cards,progress.next_index);
+ }catch(e){toast(e.message);}
 }
 async function openSavedFeed(start=0){
  state.savedMode=true;state.demoMode=false;
@@ -307,7 +361,7 @@ async function renderFeed(cards,start=0){
    const show=Array.isArray(c.scene)&&c.scene.length===4&&c.visual?.kind!=='abstract';
    const saved=state.savedMode||!!c.bookmark_id;
    return `<div class="feed-slide ${show?'show-slide':''}">${show?showCardMarkup(c,i,cards.length):legacyCardMarkup(c)}${state.demoMode?'':`<button class="ask-card-btn" type="button" data-ask-card="${i}" aria-label="Ask about this concept">✦ Ask</button><button class="bookmark-toggle" type="button" data-bookmark="${i}" aria-label="${saved?'Remove bookmark':'Bookmark concept'}" aria-pressed="${saved}">${saved?'🔖 Saved':'🔖 Save'}</button>`}<div class="slide-count">${i+1} / ${cards.length}</div></div>`;
- }).join('');
+ }).join('')+(cards.length&&!state.savedMode&&!state.demoMode?`<div class="feed-slide history-end-slide"><div class="history-end-panel"><div class="graduate">🎓</div><h2>You're all caught up!</h2><p>You've reached the end of this unit's ${cards.length} cards. Your place is saved. Come back after generating more, or start again whenever you like.</p><button class="btn restart" type="button" onclick="restartHistory()">↻ Restart history</button><button class="btn" type="button" onclick="generateFeed(true)">＋ Generate more cards</button></div></div>`:'');
  document.querySelectorAll('.flippable').forEach(el=>{
    el.onclick=()=>{el.classList.toggle('flipped');const revealed=el.classList.contains('flipped');el.setAttribute('aria-expanded',String(revealed));el.setAttribute('aria-label',revealed?'Flashcard: answer shown, tap to hide':'Flashcard: tap to reveal answer');playSound('flip');};
    el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();el.click();}};
@@ -319,7 +373,7 @@ async function renderFeed(cards,start=0){
  document.querySelectorAll('[data-replay-show],.script-replay').forEach(button=>button.onclick=e=>{e.stopPropagation();replayShow(button);});
  document.querySelectorAll('[data-got-it]').forEach(button=>button.onclick=()=>gotIt(button));
  document.querySelectorAll('[data-next-show]').forEach(button=>button.onclick=nextShowCard);
- $('feedContainer').scrollTop=$('feedContainer').clientHeight*Math.min(Math.max(0,start),Math.max(0,cards.length-1));feedIndex=-1;
+ $('feedContainer').scrollTop=$('feedContainer').clientHeight*Math.min(Math.max(0,start),Math.max(0,cards.length-(state.savedMode||state.demoMode?1:0)));feedIndex=-1;
  $('feedProgressFill').style.width='0';document.querySelector('.feed-progress').setAttribute('aria-valuenow','0');
  updateFeedPosition();
 }

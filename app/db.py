@@ -53,6 +53,7 @@ def init_db():
         unit_id INTEGER NOT NULL REFERENCES units(id) ON DELETE CASCADE,
         type TEXT NOT NULL DEFAULT 'key_point',
         front TEXT NOT NULL,
+        concept TEXT DEFAULT '',
         back TEXT DEFAULT '',
         extra TEXT DEFAULT '',
         hook TEXT DEFAULT '',
@@ -61,6 +62,15 @@ def init_db():
         scene TEXT DEFAULT '[]',
         order_index INTEGER DEFAULT 0,
         created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS history_progress (
+        unit_id INTEGER PRIMARY KEY REFERENCES units(id) ON DELETE CASCADE,
+        last_viewed_id INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS feed_generation (
+        unit_id INTEGER PRIMARY KEY REFERENCES units(id) ON DELETE CASCADE,
+        next_page INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS quizzes (
@@ -132,6 +142,8 @@ def init_db():
         c.execute("ALTER TABLE cards ADD COLUMN hook TEXT DEFAULT ''")
     if "prediction" not in columns:
         c.execute("ALTER TABLE cards ADD COLUMN prediction TEXT DEFAULT 'null'")
+    if "concept" not in columns:
+        c.execute("ALTER TABLE cards ADD COLUMN concept TEXT DEFAULT ''")
     bookmark_columns = {row[1] for row in c.execute("PRAGMA table_info(bookmarks)")}
     if "hook" not in bookmark_columns:
         c.execute("ALTER TABLE bookmarks ADD COLUMN hook TEXT DEFAULT ''")

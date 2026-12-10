@@ -162,13 +162,14 @@ PDF passages:
 
 # ---------- Real AI ----------
 
-def generate_feed_cards(text: str) -> list[dict]:
+def generate_feed_cards(text: str, covered: list[str] | None = None) -> list[dict]:
     """Returns cards drawn from supplied PDF text."""
     if not text.strip():
         raise ValueError("No document text to generate cards from. Upload a PDF first.")
     prompt = f"""You are StudyTok, an AI that turns study PDFs into TikTok-style learning cards.
 
-From the study text below, create 12-16 short, punchy cards for a vertical swipe feed.
+From the study text below, create up to 12 short, punchy NEW cards for a vertical swipe feed. If no new material is available, return [].
+Already covered concepts (avoid repeating/rewording these): {json.dumps((covered or [])[-120:], ensure_ascii=False)}
 Mix these types:
 - "flashcard": front = question, back = answer (tap to flip)
 - "key_point": front = the key idea (1-2 sentences), back = why it matters / example
@@ -178,7 +179,8 @@ Mix these types:
 Rules:
 - Each card must be SHORT (max ~40 words per side). TikTok-style, not an essay.
 - Only use facts from the text. Do not invent.
-- Return ONLY a JSON array, no other text. Each item: {{"type": "...", "front": "...", "back": "...", "extra": "", "visual": {{"kind": "flow", "labels": ["step 1", "step 2"], "caption": "", "icon": "bolt"}}, "hook": "Why does this happen?", "prediction": {{"question": "What happens next?", "options": ["Option A", "Option B"], "correct_index": 0}}, "scene": [{{"action": "enter", "text": "Topic"}}, {{"action": "draw", "text": "What the diagram shows"}}, {{"action": "point", "text": "A key fact or formula"}}, {{"action": "caption", "text": "A short explanation"}}]}}
+- "concept" must name the specific idea being taught (e.g. "mitosis daughter cells"), not a generic word like "biology" or "overview". Make each concept in this batch distinct. Focus on concepts not in the already-covered list if supplied; if there are none, return [].
+- Return ONLY a JSON array, no other text. Each item: {{"type": "...", "concept": "specific short canonical topic", "front": "...", "back": "...", "extra": "", "visual": {{"kind": "flow", "labels": ["step 1", "step 2"], "caption": "", "icon": "bolt"}}, "hook": "Why does this happen?", "prediction": {{"question": "What happens next?", "options": ["Option A", "Option B"], "correct_index": 0}}, "scene": [{{"action": "enter", "text": "Topic"}}, {{"action": "draw", "text": "What the diagram shows"}}, {{"action": "point", "text": "A key fact or formula"}}, {{"action": "caption", "text": "A short explanation"}}]}}
 - "extra" can be a short hint or empty string. For some cards, "hook" is a short, truthful, curiosity-raising question from the text (max 100 characters); its answer must appear in the card/scene. Avoid clickbait. For flashcards the front is already the hook, so use an empty hook.
 - "icon" is optional and must be one of atom, flask, cell, bolt, book, planet, spark. Use only if appropriate to the study topic. These are built-in local stickers, not generated images.
 - For cards with a non-abstract visual, add an optional "prediction" that students answer BEFORE the scene reveals the key fact: one short question, exactly two distinct plausible options, and correct_index 0 or 1. Only include if the answer is unambiguous in the study text. Don't repeat the answer in the hook. An incorrect guess should be a useful misconception, not nonsense. Omit prediction if uncertain. Only facts from the PDF.
@@ -205,14 +207,14 @@ Study text:
         if not front:
             continue
         visual = normalize_visual(item.get("visual"))
-        cards.append({"type": t, "front": front, "back": back,
+        concept = item.get("concept", "")
+        concept = concept.strip()[:120] if isinstance(concept, str) else ""
+        cards.append({"type": t, "concept": concept, "front": front, "back": back,
                       "extra": str(item.get("extra", "")).strip(),
                       "hook": str(item.get("hook", "")).strip()[:100] if t != "flashcard" else "",
                       "visual": visual,
                       "scene": normalize_scene(item.get("scene"), visual),
                       "prediction": normalize_prediction(item.get("prediction"))})
-    if not cards:
-        raise ValueError("AI returned no usable cards. Try again.")
     return cards
 
 
