@@ -56,14 +56,14 @@
 
     <div class="card">
       <h3>✨ AI Actions</h3>
-      <button class="btn primary" onclick="generateFeed()">🎬 Generate TikTok Feed</button>
+      <button class="btn primary" onclick="generateFeed()">＋ Generate more cards</button>
       <button class="btn secondary" onclick="generateQuiz()">📝 Generate Quiz</button>
       <div class="row">
-        <button class="btn" onclick="openFeed()">▶ View Feed</button>
+        <button class="btn" onclick="openFeed()">▶ Continue history</button>
         <button class="btn" onclick="openQuiz()">📝 View Quiz</button>
       </div>
       <div id="aiStatus" class="status"></div>
-      <p class="muted small">Add a Gemini key in Settings to generate cards &amp; quizzes from your PDF. For long documents, excerpts across the text are sampled.</p>
+      <p class="muted small">New cards are added to this unit’s history, never replacing existing cards. StudyTok rotates across your PDF pages and skips likely duplicate concepts. AI generation needs a Gemini key.</p>
     </div>
 
     <div class="card danger-zone">
@@ -79,13 +79,21 @@
       <div class="feed-actions">
         <button id="feedSound" class="btn ghost sound-toggle" type="button" onclick="toggleSounds()" aria-label="Turn on sound effects" aria-pressed="false" title="Sound effects off">🔇</button>
         <button id="feedMusic" class="btn ghost music-toggle" type="button" onclick="toggleMusic()" aria-label="Turn on ambient music" aria-pressed="false" title="Music off">♪</button>
-        <button id="feedRegenerate" class="btn ghost" type="button" onclick="generateFeed(true)" title="Regenerate feed" aria-label="Regenerate feed">↻</button>
+        <button id="feedRegenerate" class="btn ghost" type="button" onclick="generateFeed(true)" title="Generate more cards" aria-label="Generate more cards">＋</button>
       </div>
     </div>
     <div class="feed-progress" role="progressbar" aria-label="Study feed progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="feedProgressFill"></span></div>
     <div id="feedContainer" class="feed"></div>
     <div id="feedEmpty" class="empty hidden">No cards yet. Go back and tap <b>Generate Feed</b>.</div>
     <div class="feed-hint">👆 Swipe up / down • Tap a flashcard to flip</div>
+  </section>
+
+  <!-- PERSISTENT UNIT HISTORY -->
+  <section id="view-history" class="view">
+    <h2>📚 Your history</h2>
+    <p class="muted">Every card you generate stays in its unit. Continue where you stopped, or revisit them from the beginning.</p>
+    <div id="historyList"></div>
+    <div id="historyEmpty" class="empty hidden">No units yet. Create a unit to start studying.</div>
   </section>
 
   <!-- SAVED CONCEPTS -->
@@ -158,6 +166,7 @@
 <nav class="bottom-nav">
   <button data-nav="home" class="active" onclick="navTo('home')">🏠<span>Home</span></button>
   <button data-nav="feed" onclick="navTo('feed')">🎬<span>Feed</span></button>
+  <button data-nav="history" onclick="navTo('history')">📚<span>History</span></button>
   <button data-nav="saved" onclick="navTo('saved')">🔖<span>Saved</span></button>
   <button data-nav="quiz" onclick="navTo('quiz')">📝<span>Quiz</span></button>
   <button data-nav="settings" onclick="navTo('settings')">⚙️<span>Keys</span></button>

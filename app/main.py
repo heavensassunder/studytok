@@ -2,6 +2,7 @@
 import json
 import os
 import uuid
+import threading
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.staticfiles import StaticFiles
@@ -11,11 +12,12 @@ from typing import Literal
 
 from .db import init_db, get_conn, get_setting, set_setting, UPLOAD_DIR
 from .pdf_utils import extract_pdf_pages
-from . import gemini, ai, retrieval
+from . import gemini, ai, retrieval, history
 
 init_db()
 
 app = FastAPI(title="StudyTok", version="1.0.0")
+_generation_lock = threading.Lock()  # one generation at a time in this local, single-user app
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
@@ -43,6 +45,10 @@ class AnswerIn(BaseModel):
 
 class BookmarkIn(BaseModel):
     saved: bool
+
+
+class HistoryProgressIn(BaseModel):
+    last_viewed_id: int | None = None
 
 
 class AskIn(BaseModel):
@@ -229,6 +235,45 @@ def get_feed(unit_id: int):
     return [_card_payload(row) for row in rows]
 
 
+@app.get("/api/history")
+def list_history():
+    conn = get_conn()
+    units = conn.execute("SELECT id,name FROM units ORDER BY id DESC").fetchall()
+    result = [{**dict(unit), **history.resume_index(conn, unit['id'])} for unit in units]
+    conn.close()
+    return result
+
+
+@app.get("/api/units/{unit_id}/history")
+def get_history(unit_id: int):
+    conn = get_conn()
+    if not conn.execute("SELECT 1 FROM units WHERE id=?", (unit_id,)).fetchone():
+        conn.close()
+        raise HTTPException(404, "Unit not found")
+    result = history.resume_index(conn, unit_id)
+    conn.close()
+    return result
+
+
+@app.put("/api/units/{unit_id}/history")
+def put_history(unit_id: int, body: HistoryProgressIn):
+    conn = get_conn()
+    if not conn.execute("SELECT 1 FROM units WHERE id=?", (unit_id,)).fetchone():
+        conn.close()
+        raise HTTPException(404, "Unit not found")
+    if body.last_viewed_id is not None and not conn.execute(
+            "SELECT 1 FROM cards WHERE unit_id=? AND id=?", (unit_id, body.last_viewed_id)).fetchone():
+        conn.close()
+        raise HTTPException(400, "Card does not belong to this unit")
+    conn.execute("INSERT INTO history_progress(unit_id,last_viewed_id) VALUES(?,?) "
+                 "ON CONFLICT(unit_id) DO UPDATE SET last_viewed_id=excluded.last_viewed_id",
+                 (unit_id, body.last_viewed_id))
+    conn.commit()
+    result = history.resume_index(conn, unit_id)
+    conn.close()
+    return result
+
+
 @app.get("/api/bookmarks")
 def list_bookmarks():
     conn = get_conn()
@@ -291,32 +336,55 @@ def ask_card(body: AskIn):
 
 @app.post("/api/units/{unit_id}/generate-feed")
 def generate_feed(unit_id: int):
-    text = _unit_text(unit_id)
-    if not text.strip():
-        raise HTTPException(400, "Upload at least one PDF to this unit first.")
-    try:
-        cards = ai.generate_feed_cards(text)
-    except (RuntimeError, ValueError) as e:
-        raise HTTPException(502, str(e))
-    conn = get_conn()
-    conn.execute("DELETE FROM cards WHERE unit_id=?", (unit_id,))
-    for i, c in enumerate(cards):
-        conn.execute(
-            "INSERT INTO cards(unit_id, type, front, back, extra, hook, prediction, visual, scene, order_index) VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (unit_id, c["type"], c["front"], c["back"], c["extra"], c.get("hook", ""),
-             json.dumps(ai.normalize_prediction(c.get("prediction")) if c.get("scene") else None),
-             json.dumps(ai.normalize_visual(c.get("visual"))),
-             json.dumps(ai.normalize_scene(c.get("scene"), c.get("visual"))), i),
-        )
-    conn.commit()
-    conn.close()
-    return {"count": len(cards)}
+    # Lock across the read / AI call / write so two taps cannot append duplicates.
+    with _generation_lock:
+        conn = get_conn()
+        if not conn.execute("SELECT 1 FROM units WHERE id=?", (unit_id,)).fetchone():
+            conn.close()
+            raise HTTPException(404, "Unit not found")
+        cursor_row = conn.execute("SELECT next_page FROM feed_generation WHERE unit_id=?", (unit_id,)).fetchone()
+        cursor = cursor_row['next_page'] if cursor_row else 0
+        existing = [dict(row) for row in conn.execute(
+            "SELECT concept,front,back FROM cards WHERE unit_id=? ORDER BY order_index,id", (unit_id,))]
+        conn.close()
+        text, next_page = history.page_window(unit_id, cursor)
+        if not text:
+            raise HTTPException(400, "Upload at least one readable PDF to this unit first.")
+        covered = [row['concept'] or row['front'] for row in existing]
+        try:
+            candidates = ai.generate_feed_cards(text, covered=covered)
+            cards = history.new_cards(candidates, existing)
+        except (RuntimeError, ValueError) as e:
+            raise HTTPException(502, str(e))
+        conn = get_conn()
+        # Preserve all previous cards and IDs, so bookmarks and History survive.
+        order = conn.execute("SELECT COALESCE(MAX(order_index),-1)+1 FROM cards WHERE unit_id=?", (unit_id,)).fetchone()[0]
+        for i, c in enumerate(cards):
+            visual = ai.normalize_visual(c.get("visual"))
+            scene = ai.normalize_scene(c.get("scene"), visual)
+            conn.execute(
+                """INSERT INTO cards(unit_id,type,concept,front,back,extra,hook,prediction,visual,scene,order_index)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (unit_id, c["type"], c.get("concept", ""), c["front"], c.get("back", ""),
+                 c.get("extra", ""), c.get("hook", ""),
+                 json.dumps(ai.normalize_prediction(c.get("prediction")) if scene else None),
+                 json.dumps(visual), json.dumps(scene), order+i),
+            )
+        conn.execute("INSERT INTO feed_generation(unit_id,next_page) VALUES(?,?) "
+                     "ON CONFLICT(unit_id) DO UPDATE SET next_page=excluded.next_page", (unit_id, next_page))
+        conn.commit()
+        total = conn.execute("SELECT COUNT(*) FROM cards WHERE unit_id=?", (unit_id,)).fetchone()[0]
+        conn.close()
+        return {"count": len(cards), "total": total, "duplicates_skipped": len(candidates)-len(cards)}
 
 
 @app.delete("/api/units/{unit_id}/feed")
 def clear_feed(unit_id: int):
+    # Legacy API: explicitly clearing the feed also clears its resume and coverage.
     conn = get_conn()
     conn.execute("DELETE FROM cards WHERE unit_id=?", (unit_id,))
+    conn.execute("DELETE FROM history_progress WHERE unit_id=?", (unit_id,))
+    conn.execute("DELETE FROM feed_generation WHERE unit_id=?", (unit_id,))
     conn.commit()
     conn.close()
     return {"ok": True}
